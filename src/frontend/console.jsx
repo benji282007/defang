@@ -196,7 +196,7 @@ function ReviewModal({ id, onClose, onDone }) {
 }
 
 // ---------- approvals ----------
-function Approvals({ approvals, refresh, isAdmin }) {
+function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const decide = async (a, status) => {
@@ -210,7 +210,7 @@ function Approvals({ approvals, refresh, isAdmin }) {
   };
   const simulate = async () => {
     setBusy('sim'); setErr('');
-    try { await invoke('simulateApproval', { issueKey: 'SUP-1' }); await refresh(); } catch (e) { setErr(e.message || String(e)); }
+    try { await invoke('simulateApproval', { issueKey: sourceKey || '' }); await refresh(); } catch (e) { setErr(e.message || String(e)); }
     setBusy('');
   };
   const pending = approvals.filter((a) => a.status === 'pending');
@@ -536,7 +536,7 @@ function App() {
         <TabPanel><Box paddingBlock="space.300"><Stack space="space.400">
           <Stack space="space.150">
             <Heading as="h2" size="small">Agent actions waiting for approval</Heading>
-            <Approvals approvals={approvals} refresh={refresh} isAdmin={isAdmin} />
+            <Approvals approvals={approvals} refresh={refresh} isAdmin={isAdmin} sourceKey={(items.find((i) => i.product === 'jira' && ['pending', 'neutralised'].includes(i.status)) || {}).location} />
           </Stack>
           <Stack space="space.150">
             <Heading as="h2" size="small">Quarantined content</Heading>
