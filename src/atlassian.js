@@ -1,0 +1,60 @@
+// Thin wrappers over the Jira and Confluence REST APIs, called as the app.
+import { asApp, asUser, route } from '@forge/api';
+
+// `as` = 'user' for reads made on behalf of a person or agent (their permissions apply), 'app' for Defang's own work.
+async function call(product, path, opts = {}, as = 'app') {
+  const fn = product === 'jira' ? 'requestJira' : 'requestConfluence';
+  const client = as === 'user' ? asUser() : asApp();
+  const res = await client[fn](path, {
+    ...opts,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  if (res.status === 204) return null;
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${product} ${res.status}: ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// ---- Jira ----
+export const getIssue = (key, as) =>
+  call('jira', route`/rest/api/3/issue/${key}?fields=summary,description,reporter,creator,project,issuetype,status`, {}, as);
+export const getComments = (key, as) =>
+  call('jira', route`/rest/api/3/issue/${key}/comment?maxResults=100&orderBy=created`, {}, as);
+export const getComment = (key, id) => call('jira', route`/rest/api/3/issue/${key}/comment/${id}`);
+export const updateComment = (key, id, body) =>
+  call('jira', route`/rest/api/3/issue/${key}/comment/${id}`, { method: 'PUT', body: JSON.stringify({ body }) });
+export const deleteComment = (key, id) =>
+  call('jira', route`/rest/api/3/issue/${key}/comment/${id}`, { method: 'DELETE' });
+export const updateDescription = (key, description) =>
+  call('jira', route`/rest/api/3/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields: { description } }) });
+export const setIssueProperty = (key, prop, value) =>
+  call('jira', route`/rest/api/3/issue/${key}/properties/${prop}`, { method: 'PUT', body: JSON.stringify(value) });
+export async function getIssueProperty(key, prop) {
+  try { return (await call('jira', route`/rest/api/3/issue/${key}/properties/${prop}`))?.value; } catch { return null; }
+}
+export const getServerInfo = () => call('jira', route`/rest/api/3/serverInfo`);
+
+// ---- Confluence (v2 API, Atlassian Document Format) ----
+export const getPage = (id, as) =>
+  call('confluence', route`/wiki/api/v2/pages/${id}?body-format=atlas_doc_format`, {}, as);
+export const updatePage = (page, adf, message) =>
+  call('confluence', route`/wiki/api/v2/pages/${page.id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      id: page.id, status: 'current', title: page.title,
+      body: { representation: 'atlas_doc_format', value: JSON.stringify(adf) },
+      version: { number: page.version.number + 1, message: message || 'Cleaned by Defang' },
+    }),
+  });
+export const getFooterComment = (id) =>
+  call('confluence', route`/wiki/api/v2/footer-comments/${id}?body-format=atlas_doc_format`);
+export const updateFooterComment = (c, adf) =>
+  call('confluence', route`/wiki/api/v2/footer-comments/${c.id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ version: { number: c.version.number + 1 }, body: { representation: 'atlas_doc_format', value: JSON.stringify(adf) } }),
+  });
+export const deleteFooterComment = (id) => call('confluence', route`/wiki/api/v2/footer-comments/${id}`, { method: 'DELETE' });
+export const getMyPermissions = (perms, projectKey) =>
+  call('jira', projectKey
+    ? route`/rest/api/3/mypermissions?permissions=${perms}&projectKey=${projectKey}`
+    : route`/rest/api/3/mypermissions?permissions=${perms}`, {}, 'user');

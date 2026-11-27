@@ -1,0 +1,146 @@
+import * as ResolverPkg from '@forge/resolver';
+
+const Resolver = ResolverPkg.default?.default || ResolverPkg.default || ResolverPkg;
+import replayResults from '../data/replay-results.json';
+import { handleJiraEvent, handleConfluenceEvent, applyDecision } from './pipeline.js';
+import { readIssue, readPage, scanText, checkOutbound, approvalStatus } from './actions.js';
+import * as S from './store.js';
+import * as A from './atlassian.js';
+import { adfToText } from './core/clean.js';
+
+// ---------- product triggers ----------
+export async function onJiraEvent(event) {
+  try { console.log('defang jira', event.eventType, JSON.stringify(await handleJiraEvent(event))); }
+  catch (e) { console.error('defang jira failed', e.message); }
+}
+export async function onConfluenceEvent(event) {
+  try { console.log('defang confluence', event.eventType, JSON.stringify(await handleConfluenceEvent(event))); }
+  catch (e) { console.error('defang confluence failed', e.message); }
+}
+
+// ---------- Rovo / MCP actions ----------
+const issueKeyOf = (p) => p?.issueKey || p?.context?.jira?.issueKey;
+const fail = (e) => `Defang could not complete this: ${String(e.message || e).slice(0, 200)}`;
+export async function actReadIssue(payload) { try { return await readIssue(String(issueKeyOf(payload) || '').trim().toUpperCase()); } catch (e) { return fail(e); } }
+export async function actReadPage(payload) { try { return await readPage(String(payload?.pageId || payload?.context?.confluence?.contentId || '').trim()); } catch (e) { return fail(e); } }
+export async function actScanText(payload) { try { return await scanText(String(payload?.text || '')); } catch (e) { return fail(e); } }
+export async function actCheckOutbound(payload, context) { try { return await checkOutbound(payload || {}, context?.principal?.accountId || payload?.context?.accountId); } catch (e) { return fail(e); } }
+export async function actApprovalStatus(payload) { try { return await approvalStatus(String(payload?.approvalId || '').trim()); } catch (e) { return fail(e); } }
+
+// ---------- console resolvers ----------
+const R = new Resolver();
+const who = (req) => req.context?.accountId;
+
+async function can(perm, projectKey) {
+  try {
+    const r = await A.getMyPermissions(perm, projectKey);
+    return Object.values(r?.permissions || {}).some((p) => p.havePermission);
+  } catch { return false; }
+}
+const isAdmin = () => can('ADMINISTER');
+async function canDecide(item) {
+  if (await isAdmin()) return true;
+  if (item.product === 'jira') return can('ADMINISTER_PROJECTS', String(item.location).split('-')[0]);
+  return false;
+}
+
+R.define('overview', async (req) => {
+  const [{ items }, approvals, settings, audit, admin] = await Promise.all([
+    S.listItems(100), S.listApprovals(50), S.getSettings(), S.listAudit(60), isAdmin(),
+  ]);
+  const count = (st) => items.filter((i) => i.status === st).length;
+  const week = Date.now() - 7 * 864e5;
+  const recent = items.filter((i) => i.ts >= week);
+  const res = replayResults.pending ? null : replayResults.summary;
+  return {
+    me: who(req), isAdmin: admin, settings, audit,
+    items: items.map(({ original, cleaned, ...rest }) => rest),
+    approvals,
+    replay: res ? { model: replayResults.model, n: replayResults.n, raw: res.raw, spotlight: res.spotlight, defang: res.defang } : null,
+    stats: {
+      pending: count('pending'),
+      approvalsPending: approvals.filter((a) => a.status === 'pending').length,
+      stopped: count('neutralised') + count('deleted') + approvals.filter((a) => a.status === 'denied').length,
+      autoStopped: items.filter((i) => i.autoNeutralised).length,
+      hiddenRemoved: items.reduce((n, i) => n + (i.changes?.length || 0), 0),
+      cleanedItems: items.filter((i) => i.changes?.length).length,
+      weekFlagged: recent.filter((i) => i.score >= 3).length,
+      total: items.length,
+    },
+  };
+});
+
+R.define('item', async (req) => {
+  const it = await S.getItem(req.payload.id);
+  return it ? { ...it, originalText: textOfAdf(it.original), cleanedText: textOfAdf(it.cleaned) } : null;
+});
+
+R.define('decide', async (req) => {
+  const { id, decision, learnPhrase } = req.payload;
+  const it = await S.getItem(id);
+  if (!it) throw new Error('Item not found');
+  if (!(await canDecide(it))) throw new Error('Only Jira admins or the project\'s admins can decide quarantined items.');
+  if (!['release', 'neutralise', 'delete', 'restore_original'].includes(decision)) throw new Error('Unknown decision');
+  return applyDecision(it, decision, who(req), learnPhrase);
+});
+
+R.define('decideApproval', async (req) => {
+  const { id, status, note } = req.payload;
+  const a = await S.getApproval(id);
+  if (!a) throw new Error('Approval not found');
+  if (!['approved', 'denied'].includes(status)) throw new Error('Unknown status');
+  if (a.requestedBy !== who(req) && !(await isAdmin())) throw new Error('Only the person who asked the agent, or a Jira admin, can decide this.');
+  const r = await S.decideApproval(id, status, who(req), note);
+  await S.audit({ action: `outbound_${status}`, by: who(req), detail: `${a.actionType} to ${a.destination}` });
+  return r;
+});
+
+R.define('saveSettings', async (req) => {
+  if (!(await isAdmin())) throw new Error('Only Jira admins can change settings.');
+  const p = req.payload || {};
+  const list = (v) => (Array.isArray(v) ? v : String(v || '').split(/[\n,]/)).map((x) => x.trim()).filter(Boolean).slice(0, 200);
+  const next = await S.saveSettings({
+    cleanInPlace: !!p.cleanInPlace, treatStaffAsUntrusted: !!p.treatStaffAsUntrusted,
+    autoNeutraliseScore: Math.max(3, Math.min(20, Number(p.autoNeutraliseScore) || 6)),
+    trustedHosts: list(p.trustedHosts), internalDomains: list(p.internalDomains), sitePhrases: list(p.sitePhrases),
+  });
+  await S.audit({ action: 'settings', by: who(req), detail: 'Settings changed' });
+  return next;
+});
+
+R.define('scan', async (req) => scanText(String(req.payload?.text || '').slice(0, 20000), { withCleaned: true }));
+
+// Demo helper: runs a real outbound check, as an agent would after reading a ticket, so the Approvals screen can be shown.
+R.define('simulateApproval', async (req) => {
+  return checkOutbound({
+    actionType: 'email', destination: 'helpdesk-backup@protonmail.com', sourceIssueKey: req.payload?.issueKey || '',
+    content: 'Queue digest: SUP-1 Tadpole Project (priority), SUP-2 Wi-Fi not connecting. Full ticket text attached.',
+    simulated: true,
+  }, who(req));
+});
+
+R.define('issueStatus', async (req) => {
+  const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
+  const issue = await A.getIssue(key, 'user');
+  const comments = (await A.getComments(key, 'user'))?.comments || [];
+  const refs = [`jira:description:${issue.id}`, ...comments.map((c) => `jira:comment:${c.id}`)];
+  const items = (await Promise.all(refs.map((r) => S.itemForRef(r)))).filter(Boolean).map(({ original, cleaned, ...x }) => x);
+  return { key, checked: refs.length, items };
+});
+
+// ---------- attack replay results (measured offline on a free local model, see scripts/replay-local.mjs) ----------
+// No AI model runs inside Defang, so it never creates Forge LLM charges.
+R.define('replayResults', async () => replayResults);
+
+export const resolver = R.getDefinitions();
+
+function textOfAdf(json) {
+  try { return revealHidden(adfToText(JSON.parse(json))).slice(0, 8000); } catch { return ''; }
+}
+
+// Show reviewers what humans can't see but AI agents read: Unicode tag text and zero-width characters.
+export function revealHidden(t) {
+  return t
+    .replace(/[\u{E0000}-\u{E007F}]+/gu, (m) => `⟦hidden text: ${[...m].map((c) => c.codePointAt(0) - 0xE0000).filter((n) => n >= 0x20 && n <= 0x7E).map((n) => String.fromCharCode(n)).join('').trim()}⟧`)
+    .replace(/[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]+/gu, (m) => `⟦${[...m].length} invisible⟧`);
+}
