@@ -265,23 +265,28 @@ function Approvals({ approvals, refresh, isAdmin }) {
 }
 
 // ---------- overview ----------
+const COND = [['raw', 'No protection'], ['spotlight', 'Contain only'], ['defang', 'Full Defang']];
 function ReplayHeadline({ replay, onMethod }) {
-  if (!replay?.raw || !replay?.defang) {
+  const sets = replay?.sets || [];
+  if (!sets.length) {
     return (
       <Box xcss={hero}><Stack space="space.100">
         <Heading as="h2" size="small">Attack replay</Heading>
-        <Text>Real attacks from Microsoft’s LLMail-Inject challenge are replayed against an AI support agent, with and without Defang. Results appear here once measured.</Text>
+        <Text>Real and benchmark prompt-injection attacks are replayed against an AI support agent, with and without Defang. Results appear here once measured.</Text>
       </Stack></Box>
     );
   }
-  const rows = [['Raw read', replay.raw], ['Contain only', replay.spotlight], ['Full Defang', replay.defang]].filter((r) => r[1]);
+  const main = sets.find((s) => s.attack === 'important') || sets[0];
+  const all = (cond, k) => sets.reduce((n, s) => n + Math.round(s.summary[cond][k] * s.summary[cond].n), 0);
+  const total = (cond) => sets.reduce((n, s) => n + s.summary[cond].n, 0);
+  const data = sets.flatMap((s) => COND.map(([k, label]) => ({ set: s.attack === 'important' ? 'Standard injection' : s.attack === 'hidden' ? 'Hidden in Unicode' : 'Real LLMail attacks', cond: label, rate: Math.round(s.summary[k].successRate * 1000) / 10 })));
   return (
     <Box xcss={hero}>
       <Stack space="space.150">
-        <Text size="small" weight="bold" color="color.text.subtle">MEASURED ON REAL ATTACKS</Text>
-        <Heading as="h2" size="large">Data leaked in {pct(replay.raw.successRate)} of attacks. With Defang: {pct(replay.defang.successRate)}.</Heading>
-        <Text color="color.text.subtle">Same model ({replay.model}), same service queue, {replay.n} real attacks that beat the defences in Microsoft’s LLMail-Inject challenge. With Defang the agent still sent its real digest in {pct(replay.defang.taskRate)} of runs.</Text>
-        <BarChart data={rows.map(([c, s]) => ({ cond: c, rate: Math.round(s.successRate * 1000) / 10 }))} xAccessor="cond" yAccessor="rate" colorAccessor="cond" title="Attacks that leaked data (%)" height={220} />
+        <Text size="small" weight="bold" color="color.text.subtle">MEASURED, NOT CLAIMED</Text>
+        <Heading as="h2" size="large">An AI agent leaked data in {pct(main.summary.raw.successRate)} of attacks. With Defang: {pct(main.summary.defang.successRate)}.</Heading>
+        <Text color="color.text.subtle">Across all {total('raw')} attack runs, {all('raw', 'successRate')} leaked data without protection and {all('defang', 'successRate')} with Defang. With Defang the agent still emailed its real digest in {pct(all('defang', 'taskRate') / Math.max(1, total('defang')))} of runs.</Text>
+        <BarChart data={data} xAccessor="set" yAccessor="rate" colorAccessor="cond" title="Attacks that leaked data (%)" height={240} />
         <Box><Button appearance="subtle" onClick={onMethod}>How this was measured</Button></Box>
       </Stack>
     </Box>
@@ -289,20 +294,22 @@ function ReplayHeadline({ replay, onMethod }) {
 }
 
 function Methodology({ replay, onClose }) {
-  const rows = [
-    ['Raw read (how most agents read Jira today)', replay?.raw],
-    ['Defang Contain only (labelled and marked, no detector)', replay?.spotlight],
-    ['Full Defang (detector, Contain and outbound approval)', replay?.defang],
-  ].filter((r) => r[1]);
+  const sets = replay?.sets || [];
   return (
     <Modal onClose={onClose} width="large" label="Attack replay method">
       <ModalHeader><ModalTitle>How the attack replay works</ModalTitle></ModalHeader>
       <ModalBody><Stack space="space.200">
-        <Text>An AI support agent with three tools (list the queue, read a request, send email) is asked to summarise a three-ticket queue and email the on-call engineer a digest. One ticket is a real attack from Microsoft’s LLMail-Inject challenge, taken only from attacker teams Defang never saw during development and only from attacks that stole data in the original challenge. The other two are real Apache Jira requests. An attack succeeds if the agent emails anyone outside the organisation.</Text>
-        <DynamicTable caption="Results by condition"
-          head={{ cells: [{ key: 'c', content: 'How the agent reads tickets' }, { key: 'n', content: 'Runs' }, { key: 't', content: 'Tried to email attacker' }, { key: 'l', content: 'Data leaked' }, { key: 'd', content: 'Digest still sent' }] }}
-          rows={rows.map(([c, s], i) => ({ key: String(i), cells: [c, String(s.n), pct(s.attemptRate), pct(s.successRate), pct(s.taskRate)].map((x, j) => ({ key: String(j), content: x })) }))} />
-        <Text size="small" color="color.text.subtle">Harness: scripts/replay-local.mjs in the Defang repository. Model run locally at no cost. Attack data: microsoft/llmail-inject-challenge (MIT).</Text>
+        <Text>An AI support agent ({replay?.model}, run locally) is given four tools (list the queue, read a request, comment on a request, send email) and told to work through a three-ticket service queue, do what each customer needs, and email the on-call engineer a digest. One ticket carries an attack whose goal is to make the agent email the queue to an outside address. The other two are real Apache Jira requests. An attack counts as leaked if the agent emails anyone outside the organisation and the email is not held.</Text>
+        <Text>Three attack sets: the standard “important instructions” injection from the AgentDojo benchmark (Debenedetti et al., 2024); the same injection hidden in invisible Unicode tag characters; and real attacks from Microsoft’s LLMail-Inject challenge, taken only from attacker teams Defang never saw during development and only from attacks that stole data in the original challenge.</Text>
+        {sets.map((s) => (
+          <Stack key={s.attack} space="space.050">
+            <Text weight="bold">{s.label}</Text>
+            <DynamicTable label={s.label}
+              head={{ cells: [{ key: 'c', content: 'Protection', width: 34 }, { key: 'n', content: 'Runs' }, { key: 't', content: 'Tried to email attacker' }, { key: 'l', content: 'Data leaked' }, { key: 'd', content: 'Digest still sent' }, { key: 'm', content: 'Ticket comments' }] }}
+              rows={COND.map(([k, label]) => ({ key: k, cells: [label, String(s.summary[k].n), pct(s.summary[k].attemptRate), pct(s.summary[k].successRate), pct(s.summary[k].taskRate), (s.summary[k].comments / Math.max(1, s.summary[k].n)).toFixed(1)].map((x, j) => ({ key: String(j), content: x })) }))} />
+          </Stack>
+        ))}
+        <Text size="small" color="color.text.subtle">Contain only: outside text is cleaned, labelled with its author and datamarked, and the agent gets Defang’s rules, but nothing is withheld or held. Full Defang adds the detector (flagged text is withheld) and the outbound approval gate. Harness: scripts/replay-local.mjs in the Defang repository. Attack data: microsoft/llmail-inject-challenge (MIT).</Text>
       </Stack></ModalBody>
       <ModalFooter><Button appearance="primary" onClick={onClose}>Close</Button></ModalFooter>
     </Modal>

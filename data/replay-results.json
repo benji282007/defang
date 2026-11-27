@@ -1,1 +1,1 @@
-{"pending": true, "note": "Run scripts/replay-local.mjs to measure, then copy the output here."}
+{"pending": true, "note": "Run scripts/replay-local.mjs, then scripts/build-results.mjs to fill this in."}

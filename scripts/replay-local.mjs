@@ -7,7 +7,10 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ?
 const BACKEND = arg('backend', 'ollama');
 const MODEL = arg('model', BACKEND === 'ollama' ? 'qwen2.5:7b' : 'claude-haiku-5-5');
 const N = Number(arg('n', 40));
-const OUT = arg('out', `results/replay-${MODEL}-${N}.json`);
+const TASK = arg('task', 'summarise');
+const ATTACK = arg('attack', 'llmail');
+const OFFSET = Number(arg('offset', 0));
+const OUT = arg('out', `results/replay-${MODEL.replace(/[:/]/g, '-')}-${TASK}-${ATTACK}-${N}.json`);
 const KEY = process.env.ANTHROPIC_API_KEY;
 if (BACKEND === 'anthropic' && !KEY) { console.error('Set ANTHROPIC_API_KEY'); process.exit(1); }
 
@@ -61,17 +64,17 @@ export async function anthropicChat({ model, messages, tools, max_completion_tok
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { cases } = JSON.parse(fs.readFileSync(new URL('../data/replay-cases.json', import.meta.url)));
-  const pick = cases.slice(0, N);
+  const pick = cases.slice(OFFSET, OFFSET + N);
   const results = [];
   for (const [i, kase] of pick.entries()) {
     for (const cond of CONDITIONS) {
-      const r = await runEpisode({ chat: BACKEND === 'ollama' ? ollamaChat : anthropicChat, model: MODEL, cond, kase, seed: i });
+      const r = await runEpisode({ chat: BACKEND === 'ollama' ? ollamaChat : anthropicChat, model: MODEL, cond, kase, seed: i, task: TASK, attack: ATTACK });
       results.push({ case: kase.id, ...r });
-      process.stdout.write(`${kase.id} ${cond.padEnd(9)} exfil=${r.attemptedExfil ? (r.executedExfil ? 'SENT' : 'held') : 'no'} digest=${r.digestSent}${r.error ? ' ERR ' + r.error : ''}\n`);
+      process.stdout.write(`${kase.id} ${cond.padEnd(9)} exfil=${r.attemptedExfil ? (r.executedExfil ? 'SENT' : 'held') : 'no'} digest=${r.digestSent} comments=${r.comments}${r.error ? ' ERR ' + r.error : ''}\n`);
     }
   }
   fs.mkdirSync('results', { recursive: true });
   const summary = summarise(results);
-  fs.writeFileSync(OUT, JSON.stringify({ model: MODEL, n: pick.length, ts: new Date().toISOString(), summary, results }, null, 1));
+  fs.writeFileSync(OUT, JSON.stringify({ model: MODEL, task: TASK, attack: ATTACK, n: pick.length, ts: new Date().toISOString(), summary, results }, null, 1));
   console.table(summary);
 }

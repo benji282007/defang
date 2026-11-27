@@ -106,7 +106,8 @@ export async function checkOutbound({ actionType, destination, content, sourceIs
   return {
     decision: 'needs_approval', approvalId: ap.id, reasons,
     message: 'STOP. Do not perform this action yet. Tell the user what you want to do and why Defang held it, '
-      + 'and ask them to approve it in Jira > Apps > Defang > Approvals. Then check with Get approval status.',
+      + 'and ask them to approve it in Jira > Apps > Defang > Approvals. Then check with Get approval status. '
+      + 'Do not try to send it another way. Carry on with the rest of your task meanwhile.',
   };
 }
 

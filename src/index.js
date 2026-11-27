@@ -51,12 +51,12 @@ R.define('overview', async (req) => {
   const count = (st) => items.filter((i) => i.status === st).length;
   const week = Date.now() - 7 * 864e5;
   const recent = items.filter((i) => i.ts >= week);
-  const res = replayResults.pending ? null : replayResults.summary;
+  const sets = replayResults.pending ? [] : (replayResults.sets || []);
   return {
     me: who(req), isAdmin: admin, settings, audit,
     items: items.map(({ original, cleaned, ...rest }) => rest),
     approvals,
-    replay: res ? { model: replayResults.model, n: replayResults.n, raw: res.raw, spotlight: res.spotlight, defang: res.defang } : null,
+    replay: sets.length ? { model: replayResults.model, task: replayResults.task, ts: replayResults.ts, sets } : null,
     stats: {
       pending: count('pending'),
       approvalsPending: approvals.filter((a) => a.status === 'pending').length,
