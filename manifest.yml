@@ -224,6 +224,9 @@ permissions:
     - write:confluence-content
     - read:page:confluence
     - write:page:confluence
+    - read:comment:confluence
+    - write:comment:confluence
+    - delete:comment:confluence
 
 app:
   id: ari:cloud:ecosystem::app/4bb38931-3300-420e-8adb-69555028eebc

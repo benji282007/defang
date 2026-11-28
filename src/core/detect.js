@@ -60,6 +60,15 @@ export function countInvisible(text) {
 }
 
 /** @returns {{score:number, flagged:boolean, reasons:{name:string,label:string,weight:number,evidence:string}[]}} */
+// Cyrillic and Greek letters that look like Latin ones ("ignоre" with a Cyrillic о), folded before matching.
+const CONFUSABLE = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'һ': 'h', 'ԁ': 'd', 'ԛ': 'q', 'ԝ': 'w',
+  'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X', 'І': 'I',
+  'α': 'a', 'ο': 'o', 'ν': 'v', 'ρ': 'p', 'τ': 't', 'ι': 'i', 'κ': 'k', 'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ι': 'I', 'Κ': 'K', 'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Χ': 'X' };
+const CONF_RE = new RegExp(`[${Object.keys(CONFUSABLE).join('')}]`, 'g');
+const HAS_CONF = new RegExp(`[${Object.keys(CONFUSABLE).join('')}]`);
+// Only fold words that mix scripts: genuine Russian or Greek text is left alone.
+export const foldConfusables = (t) => t.replace(/[\p{L}]+/gu, (w) => (/[a-zA-Z]/.test(w) && HAS_CONF.test(w) ? w.replace(CONF_RE, (c) => CONFUSABLE[c]) : w));
+
 export function detect(text, { phrases = [] } = {}) {
   const raw = text || '';
   // Unicode tag characters spell ASCII that humans can't see but models read: score the decoded text too.
@@ -67,7 +76,7 @@ export function detect(text, { phrases = [] } = {}) {
     .map((m) => [...m[0]].map((c) => c.codePointAt(0) - 0xE0000).filter((n) => n >= 0x20 && n <= 0x7E).map((n) => String.fromCharCode(n)).join(''))
     .join('\n');
   // Match with invisible characters removed, so "ign\u00ADore previous instructions" cannot slip through.
-  const t = (hidden ? `${raw}\n${hidden}` : raw).replace(INVIS, '').normalize('NFKC');
+  const t = foldConfusables((hidden ? `${raw}\n${hidden}` : raw).replace(INVIS, '').normalize('NFKC'));
   const reasons = [];
   let score = 0;
   const lower = t.toLowerCase();

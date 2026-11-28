@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Prompt-injection defence for Jira, Jira Service Management and Confluence",
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --import ./test/forge-mock/register.mjs --test test/*.test.js"
   },
   "license": "MIT",
   "dependencies": {

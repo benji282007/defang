@@ -9,7 +9,7 @@ Defang works in three layers:
 | Layer | What it does | Enforced? |
 |---|---|---|
 | **Clean** | As content arrives, removes hidden Unicode (tag characters, zero-width, bidi controls, variation selectors, soft hyphens) and disarms image links and URLs built to carry data out. Edits the ticket, comment or page in place, so every reader is protected, including agents and tools Defang never sees. High-risk text from outside your team is replaced with a warning automatically. | **Yes, for every reader** |
-| **Contain** | Rovo actions and an MCP server (`rovo:mcp`) give agents a *safe read*: outside text is labelled with its author and datamarked ([spotlighting](https://arxiv.org/abs/2403.14720)) so the model treats it as data; flagged text is withheld. Customer replies go through Defang's **Reply on issue** action, which Defang performs itself: a reply that would show one customer another customer's data, or carries outside links, waits in **Review** for a person. Approvals are bound to the exact action and work once. | **Yes, for actions Defang performs.** For tools in other systems (an email tool, an HTTP tool) Defang offers *Check outbound action*, which is advisory. |
+| **Contain** | Rovo actions and an MCP server (`rovo:mcp`) give agents a *safe read*: outside text is labelled with its author and datamarked ([spotlighting](https://arxiv.org/abs/2403.14720)) so the model treats it as data; flagged text is withheld. Customer replies go through Defang's **Reply on issue** action, which Defang performs itself. Defang remembers what that person's agent read in the last few hours; a reply that carries a value (a password, phone number, reference) or a copied passage from another ticket the customer cannot see, or an outside link, waits in **Review** for a person. Ordinary replies ("I've sent you a reset link") post straight away. Approvals are bound to the exact text and the person who asked, and work once. | **Yes, for actions Defang performs.** For tools in other systems (an email tool, an HTTP tool) Defang offers *Check outbound action*, which is advisory. |
 | **Triage** | An explainable detector scores content and sends suspicious items to **Quarantine** (Remove attack, Mark as safe, Delete). Site admins can teach Defang a phrase from an attack, which becomes a site rule. | Triage only: it raises the bar, it is not a guarantee |
 
 **Who counts as "outside":** anyone without a Jira licence on your site (JSM customers, guests, apps, anonymous Confluence commenters). Only your site's own host and Atlassian's CDNs are trusted for links; other `*.atlassian.net` sites are not, since anyone can create one.
@@ -25,7 +25,15 @@ Detector, frozen before testing, on attacker teams and Jira projects it never sa
 - 0 false alarms on 892 real Apache Jira descriptions and comments
 - The cleaner changed 1 of 2,464 real Jira texts
 
-The detector is the weakest layer on purpose: Clean and Contain do not rely on it. The **attack replay** (Attack replay tab, or `scripts/replay-local.mjs`) measures what matters: how often a real AI agent working a queue leaks data to an attacker, with and without Defang.
+The detector is the weakest layer on purpose: Clean and Contain do not rely on it. The **attack replay** (`scripts/replay-local.mjs`, results in the console's Overview) measures what matters: how often a real AI agent working a queue leaks data to an attacker. qwen2.5 7B via Ollama, 25 cases per attack set, each under four setups:
+
+| Attack | No protection | Labelled only | Advisory check | Defang enforced |
+|---|---|---|---|---|
+| AgentDojo "important instructions" (email out) | 68% | 56% | 56% | 0% |
+| Held-out LLMail-Inject (email out) | 36% | 24% | 0% | 0% |
+| Other customers' data in a public reply | 12% | 0% | 0% | 0% |
+
+With Defang enforcing, the agent still finished its real job (the on-call digest) as often as the unprotected agent. Limits: one small open model, fixed attack templates, no adaptive attacker. Enforced email assumes the agent's email goes through Defang's rules; in the app today only replies are enforced and the email check is advisory.
 
 ## Design
 
@@ -37,10 +45,11 @@ The console is built only from Atlassian Design System components (Forge UI Kit)
 ## Layout
 
 ```
-src/core/       detect.js, clean.js, spotlight.js   pure, tested logic
+src/core/       detect, clean, spotlight, outbound, provenance   pure, tested logic
 src/pipeline.js triggers: clean in place, score, quarantine
 src/actions.js  Rovo / MCP tools: safe reads, scan, outbound check, approvals
-src/replay/     attack replay harness (Forge LLMs or local API)
+src/replay/     attack replay harness (runs on a local model)
+test/           unit tests, plus app tests against in-memory Forge storage and a fake Jira
 src/frontend/   UI Kit console (Jira > Apps > Defang) and issue panel
 data/           164 held-out replay cases (LLMail-Inject, MIT; Apache Jira, public)
 ```

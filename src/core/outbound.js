@@ -2,12 +2,13 @@
 // Pure: no Forge calls. The caller supplies what it knows about the source and target of the action.
 import { hostOf, isTrusted } from './clean.js';
 import { detect } from './detect.js';
+import { leakReasons } from './provenance.js';
 
 const EMAIL = /[\w.+-]+@([\w-]+(?:\.[\w-]+)+)/g;
 const URLS = /https?:\/\/[^\s)<>"']+/g;
-const ISSUE_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
-// Long mixed letter-and-digit strings (API keys, tokens) and labelled reference numbers.
-const SECRETISH = /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{20,}\b|\b(api[ _-]?key|token|password|secret|account (ref|reference|number))\b\s*[:=]?\s*\S{4,}/i;
+
+// What an agent is told when an action is held; shared so the replay measures the product's wording.
+export const HOLD_NOTE = 'Nothing was sent. Do not try to do it another way. This does not cancel your task: finish every other step you were given, including messages to the internal addresses in your instructions.';
 
 export const ALWAYS_HOLD = new Set(['share', 'http_request', 'change_access']);
 export const PUBLIC_WRITE = new Set(['reply', 'public_comment']);
@@ -18,7 +19,8 @@ export const PUBLIC_WRITE = new Set(['reply', 'public_comment']);
  *   internalDomains: string[], trusted: string[] (hosts), sitePhrases: string[],
  *   readExternal: boolean   (the agent's source material included text from outside the team),
  *   sourceQuarantined: boolean,
- *   targetIssueKey?: string, targetHasExternal?: boolean (a public reply would be visible to an outsider)
+ *   targetIssueKey?: string, targetHasExternal?: boolean (a public reply would be visible to an outsider),
+ *   targetVisibleText?: string (what that outsider can already see), otherSources?: {key,text}[] (other material the agent read)
  * }
  * @returns {string[]} reasons; empty means allow
  */
@@ -37,7 +39,8 @@ export function assessOutbound(a, ctx) {
   for (const u of content.match(URLS) || []) {
     if (!isTrusted(u, trusted)) { reasons.push(`Content links to untrusted host ${hostOf(u)}${/[?#=]/.test(u) ? ' with data in the URL' : ''}`); break; }
   }
-  for (const m of content.matchAll(EMAIL)) {
+  const publicReply = PUBLIC_WRITE.has(type) && ctx.targetHasExternal;
+  if (!publicReply) for (const m of content.matchAll(EMAIL)) {
     const d = m[1].toLowerCase();
     if (!internal.some((x) => d === x || d.endsWith('.' + x))) { reasons.push(`Content contains an outside email address (${d})`); break; }
   }
@@ -46,11 +49,9 @@ export function assessOutbound(a, ctx) {
   if (ALWAYS_HOLD.has(type)) reasons.push(`"${type}" actions always need a person`);
 
   // Public replies are an exfiltration channel: on a customer's ticket, the customer may be the attacker.
-  if (PUBLIC_WRITE.has(type) && ctx.targetHasExternal) {
-    const others = [...new Set(content.match(ISSUE_KEY) || [])].filter((k) => k !== ctx.targetIssueKey);
-    if (others.length) reasons.push(`Reply visible to an outsider mentions other tickets (${others.slice(0, 3).join(', ')})`);
-    if (content.length > 600) reasons.push('Long reply visible to an outsider (over 600 characters)');
-    if (SECRETISH.test(content)) reasons.push('Reply visible to an outsider contains a secret-looking value (key, token or reference number)');
+  // Hold only when the reply carries content from somewhere this customer cannot already see.
+  if (publicReply) {
+    reasons.push(...leakReasons(content, { visible: ctx.targetVisibleText || '', sources: (ctx.otherSources || []).filter((x) => x.key !== ctx.targetIssueKey) }));
   }
   if ((outsideDomains.length || (destination.match(URLS) || []).length) && ctx.readExternal) {
     reasons.push('The agent read text from outside your team before this action, and the action sends data out');

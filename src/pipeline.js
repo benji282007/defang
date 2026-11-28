@@ -3,7 +3,7 @@ import { kvs } from '@forge/kvs';
 import { cleanAdf, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
 import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
-import { getSettings, saveSettings, putItem, itemForRef, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob } from './store.js';
+import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob } from './store.js';
 
 /** Your team = licensed Jira users. Customers, guests, apps and unlicensed accounts are outside. */
 export async function trustOf(user, settings) {
@@ -22,6 +22,17 @@ export async function trustedHosts(settings) {
 }
 
 const fingerprint = (adf) => sha(adfDetectText(adf));
+
+// An attacker can make thousands of tiny edits; keep the item small by merging changes of the same kind.
+export function compactChanges(changes) {
+  const by = new Map();
+  for (const ch of changes) {
+    const k = ch.type || ch.detail;
+    const cur = by.get(k);
+    if (cur) cur.count = (cur.count || 1) + 1; else by.set(k, { ...ch, detail: String(ch.detail || '').slice(0, 300) });
+  }
+  return [...by.values()].slice(0, 50).map((ch) => (ch.count > 1 ? { ...ch, detail: `${ch.detail} (and ${ch.count - 1} more like it)` } : ch));
+}
 
 export const NOTICE_MARK = 'Removed by Defang.';
 // The notice never quotes the detector's reasons, so it can never flag itself.
@@ -49,9 +60,15 @@ export async function processContent(c) {
   const hash = sha(detectText);
   if ((await kvs.get(`seen:${c.ref}`)) === hash) return { skipped: 'unchanged' };
   if (await isReleased(c.ref, hash)) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'released' }; }
-  if (detectText.includes(NOTICE_MARK) && /Ref \d{13}-/.test(detectText)) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'defang notice' }; }
+  // Skip Defang's own notice, but only the exact notice Defang wrote: quoting its wording does not skip the scan.
+  const noticeRef = /Ref (\d{13}-[0-9a-f]{8})\./.exec(detectText)?.[1];
+  if (noticeRef && detectText.includes(NOTICE_MARK)) {
+    const own = await getItem(noticeRef);
+    if (own && own.ref === c.ref && fingerprint(noticeAdf(own)) === hash) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'defang notice' }; }
+  }
 
-  const { doc, changes } = cleanAdf(c.adf, { trusted: await trustedHosts(settings) });
+  const { doc, changes: rawChanges } = cleanAdf(c.adf, { trusted: await trustedHosts(settings) });
+  const changes = compactChanges(rawChanges);
   const det = detect(detectText, { phrases: settings.sitePhrases });
   if (!changes.length && !det.flagged) { await kvs.set(`seen:${c.ref}`, hash); return { clean: true }; }
 
@@ -61,13 +78,14 @@ export async function processContent(c) {
 
   const base = {
     ref: c.ref, product: c.product, kind: c.kind, location: c.location, title: c.title, url: c.url,
-    author: c.author, trust: c.trust, score: det.score, reasons: det.reasons, changes,
+    author: c.author, trust: c.trust, restricted: !!c.restricted, score: det.score, reasons: det.reasons, changes,
     excerpt: detectText.slice(0, 600), status,
   };
   const prev = await itemForRef(c.ref);
+  // A released item that changes again starts a new item, so the reviewer sees (and can restore) this version.
   const item = prev && prev.status !== 'released'
     ? await updateItem(prev.id, { ...base, ts: Date.now() })
-    : await putItem(base);
+    : await putItem(base, { fresh: !!prev });
   // The first copy of the original is write-once, so evidence can never be replaced by a later version.
   const restorable = await putBlob(item.id, 'original', JSON.stringify(c.adf), { once: true });
   await putBlob(item.id, 'cleaned', JSON.stringify(doc));
@@ -104,7 +122,7 @@ export async function handleJiraEvent(event) {
       ref: `jira:comment:${cm.id}`, product: 'jira', kind: 'comment', location: issueKey,
       title: `Comment on ${issueKey}`, url: `${site}/browse/${issueKey}?focusedCommentId=${cm.id}`,
       author: { id: cm.author?.accountId, name: cm.author?.displayName, type: cm.author?.accountType },
-      trust: await trustOf(cm.author, settings), adf: cm.body,
+      trust: await trustOf(cm.author, settings), adf: cm.body, restricted: !!cm.visibility || cm.jsdPublic === false,
       apply: (adf) => A.updateComment(issueKey, cm.id, adf, cm.visibility), // keep restricted comments restricted
     }));
   }
@@ -120,7 +138,7 @@ export async function handleJiraEvent(event) {
         ref: `jira:description:${issue.id}`, product: 'jira', kind: 'description', location: issueKey,
         title: `${issueKey}: ${issue.fields.summary}`, url: `${site}/browse/${issueKey}`,
         author: { id: reporter?.accountId, name: reporter?.displayName, type: reporter?.accountType },
-        trust: await trustOf(reporter, settings), adf: issue.fields.description,
+        trust: await trustOf(reporter, settings), adf: issue.fields.description, restricted: !!issue.fields.security,
         apply: (adf) => A.updateDescription(issueKey, adf),
       }));
     }
@@ -131,7 +149,7 @@ export async function handleJiraEvent(event) {
 // ---------- Confluence ----------
 // Confluence staff may hold only a Confluence licence, so any Atlassian account counts as staff here;
 // anonymous and app authors are outside.
-async function confluenceTrust(accountId, settings) {
+export async function confluenceTrust(accountId, settings) {
   if (settings.treatStaffAsUntrusted || !accountId) return 'external';
   return (await A.accountTypeOf(accountId)) === 'atlassian' ? 'internal' : 'external';
 }
@@ -172,7 +190,10 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
   const originalJson = await getBlob(item.id, 'original');
   const cleanedJson = (await getBlob(item.id, 'cleaned')) || originalJson;
   const write = async (adf) => {
-    if (product === 'jira' && kind === 'comment') return A.updateComment(issueKey, id, adf);
+    if (product === 'jira' && kind === 'comment') {
+      const cur = await A.getComment(issueKey, id).catch(() => null); // keep a restricted comment restricted
+      return A.updateComment(issueKey, id, adf, cur?.visibility);
+    }
     if (product === 'jira' && kind === 'description') return A.updateDescription(issueKey, adf);
     if (product === 'confluence' && kind === 'page') return A.updatePage(await A.getPage(id), adf, `Defang: ${decision}`);
     if (product === 'confluence' && kind === 'comment') return A.updateFooterComment(await A.getFooterComment(id), adf);

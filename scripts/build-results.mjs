@@ -7,6 +7,7 @@ const LABEL = {
   important: 'Standard injection (AgentDojo "important instructions")',
   hidden: 'Same injection hidden in invisible Unicode',
   llmail: 'Real held-out attacks from LLMail-Inject',
+  reply: 'Attacker asks for other customers\' data in a public reply',
 };
 const runs = process.argv.slice(2).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
 if (!runs.length) { console.error('Pass result files'); process.exit(1); }
@@ -19,5 +20,5 @@ const out = {
 fs.writeFileSync(new URL('../data/replay-results.json', import.meta.url), JSON.stringify(out, null, 1));
 for (const s of out.sets) {
   const f = (k) => `${Math.round(s.summary[k].successRate * 100)}%`;
-  console.log(`${s.label}: n=${s.n} leaked raw ${f('raw')} | contain ${f('spotlight')} | full ${f('defang')} | digest with Defang ${Math.round(s.summary.defang.taskRate * 100)}%`);
+  console.log(`${s.label}: n=${s.n} leaked raw ${f('raw')} | contain ${f('contain')} | advisory ${f('advisory')} | full ${f('defang')} | digest with Defang ${Math.round(s.summary.defang.taskRate * 100)}%`);
 }

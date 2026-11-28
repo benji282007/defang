@@ -24,6 +24,14 @@ function Panel() {
   if (err) return <SectionMessage appearance="error" title="Defang couldn’t check this issue"><Text>{err}</Text></SectionMessage>;
   if (!d) return <Spinner label="Checking this issue" />;
   const url = consoleUrl(ctx);
+  if (!d.items.length && !d.seen) {
+    return (
+      <Stack space="space.050">
+        <Inline space="space.100" alignBlock="center"><Lozenge>Not checked yet</Lozenge></Inline>
+        <Text size="small" color="color.text.subtle">Defang checks issues when they are created, edited or commented on. This one has not changed since Defang was installed. Agents using Defang still check it when they read it.</Text>
+      </Stack>
+    );
+  }
   if (!d.items.length) {
     return (
       <Stack space="space.050">
@@ -55,7 +63,7 @@ function Panel() {
           </Stack>
         );
       })}
-      {url ? <Link href={url}>{waiting ? 'Review in Defang' : 'Open Defang'}</Link> : <Text size="small">Review in Apps, Defang.</Text>}
+      {url ? <Link href={url}>{waiting ? 'Review in Defang' : 'Open Defang'}</Link> : <Text size="small">Open Defang from the Apps menu to review.</Text>}
     </Stack>
   );
 }
