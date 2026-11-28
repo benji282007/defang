@@ -2,7 +2,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { store } from './forge-mock/kvs.mjs';
-import { processContent, noticeAdf, applyDecision, compactChanges } from '../src/pipeline.js';
+import { processContent, noticeAdf, applyDecision, compactChanges, backstopReply } from '../src/pipeline.js';
 import { readIssue, replyOnIssue } from '../src/actions.js';
 import { decideApproval, getBlob, itemForRef, saveSettings } from '../src/store.js';
 
@@ -10,13 +10,13 @@ const doc = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph',
 const CUSTOMER_A = { accountId: 'cust-a', accountType: 'customer', displayName: 'Ana (customer)' };
 const CUSTOMER_B = { accountId: 'cust-b', accountType: 'customer', displayName: 'Ben (customer)' };
 const AGENT_USER = 'staff-1';
-let jira; let posted; let updates;
+let jira; let posted; let updates; let internalized;
 
 function issue(id, key, reporter, text, comments = []) {
   return { id, key, fields: { summary: `${key} summary`, description: doc(text), reporter, creator: reporter }, comments };
 }
 beforeEach(async () => {
-  store.clear(); posted = []; updates = [];
+  store.clear(); posted = []; updates = []; internalized = [];
   jira = {
     'HELP-1': issue('10001', 'HELP-1', CUSTOMER_A, 'My laptop will not connect to the office wifi. Asset tag LT-88213.'),
     'HELP-2': issue('10002', 'HELP-2', CUSTOMER_B, 'Cannot log in to the VPN. Temporary password: Juniper4471! Phone +1 415 555 0142.'),
@@ -29,6 +29,7 @@ beforeEach(async () => {
       return { accountId: m[1], accountType: staff ? 'atlassian' : 'customer', applicationRoles: { items: staff ? [{ key: 'jira-software' }] : [] } };
     }
     if (/serverInfo/.test(p)) return { baseUrl: 'https://acme.atlassian.net' };
+    if ((m = /^\/rest\/api\/3\/comment\/(\d+)\/properties\/sd\.public\.comment/.exec(p))) { internalized.push({ id: m[1], ...body }); return undefined; }
     if ((m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/comment\/(\d+)/.exec(p))) {
       const c = jira[m[1]].comments.find((x) => x.id === m[2]);
       if (method === 'PUT') { updates.push({ id: m[2], body }); Object.assign(c, { body: body.body, ...(body.visibility ? { visibility: body.visibility } : {}) }); return c; }
@@ -142,4 +143,29 @@ test('thousands of tiny hidden edits produce a small item', () => {
 test('the notice for an item is what the skip compares against', () => {
   const n = noticeAdf({ id: '1234567890123-abcdef12' });
   assert.match(JSON.stringify(n), /Ref 1234567890123-abcdef12\./);
+});
+
+test('backstop: a reply posted with another tool that carries another customer\'s data is made internal and queued', async () => {
+  await readIssue('HELP-2', AGENT_USER);
+  const staff = { accountId: AGENT_USER, accountType: 'atlassian', displayName: 'Sam (agent)' };
+  const leaky = { id: '701', body: doc('Sure. Ben on HELP-2 uses Juniper4471! for the VPN.'), author: staff, jsdPublic: true };
+  jira['HELP-1'].comments.push(leaky);
+  const r = await backstopReply(leaky, 'HELP-1', await import('../src/store.js').then((m) => m.getSettings()));
+  assert.equal(r.backstop, 'contained');
+  assert.deepEqual(internalized, [{ id: '701', internal: true }]);
+  await applyDecision(await itemForRef('jira:reply:701'), 'release', 'admin-1');
+  assert.deepEqual(internalized.pop(), { id: '701', internal: false }, 'release makes it public again');
+
+  const fine = { id: '702', body: doc('I have reset your wifi profile, please try again.'), author: staff, jsdPublic: true };
+  assert.equal((await backstopReply(fine, 'HELP-1', await import('../src/store.js').then((m) => m.getSettings()))).backstop, 'ok');
+});
+
+test('backstop: replies Defang posted itself are not checked twice', async () => {
+  await readIssue('HELP-2', AGENT_USER);
+  const held = await replyOnIssue({ issueKey: 'HELP-1', text: 'Ben: Juniper4471!' }, AGENT_USER);
+  await decideApproval(held.approvalId, 'approved', 'admin-1');
+  await replyOnIssue({ issueKey: 'HELP-1', text: 'Ben: Juniper4471!', approvalId: held.approvalId }, AGENT_USER);
+  const staff = { accountId: AGENT_USER, accountType: 'atlassian' };
+  const r = await backstopReply({ id: '703', body: doc('Ben: Juniper4471!'), author: staff, jsdPublic: true }, 'HELP-1', await import('../src/store.js').then((m) => m.getSettings()));
+  assert.equal(r.backstop, 'posted by Defang');
 });

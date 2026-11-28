@@ -4,7 +4,7 @@ import { detect } from './core/detect.js';
 import { spotlight, AGENT_RULES } from './core/spotlight.js';
 import { assessOutbound, HOLD_NOTE } from './core/outbound.js';
 import * as A from './atlassian.js';
-import { getSettings, itemForRef, putApproval, getApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads } from './store.js';
+import { getSettings, itemForRef, putApproval, getApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads, markPostedViaDefang } from './store.js';
 import { trustOf, trustedHosts, confluenceTrust } from './pipeline.js';
 
 const MAX_COMMENTS = 100; // newest comments read per issue, to stay inside the action time limit
@@ -146,7 +146,7 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
     if (reasons.length) return hold(action, reasons, accountId, { sourceIssueKey: key });
   }
   const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
-  try { await A.postComment(key, adf, !isPublic); }
+  try { await A.postComment(key, adf, !isPublic); await markPostedViaDefang(body); }
   catch (e) { if (approvalId) await unuseApproval(String(approvalId)); throw e; }
   await audit({ action: 'outbound_allowed', by: accountId || 'agent', detail: `${isPublic ? 'Public reply' : 'Internal note'} on ${key}${approvalId ? ' (approved)' : ''}` });
   return { decision: 'posted', message: `Posted ${isPublic ? 'a reply the customer can see' : 'an internal note'} on ${key}.` };

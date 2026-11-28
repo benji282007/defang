@@ -65,7 +65,7 @@ function itemRows(items, onOpen) {
         { key: it.title, content: (
           <Stack space="space.025">
             <Link href={it.url} openNewTab>{it.title}</Link>
-            <Text size="small" color="color.text.subtle">{it.product === 'jira' ? 'Jira' : 'Confluence'} {it.kind} · {it.trust === 'external' ? 'Outside author' : 'Staff'}{it.author?.name ? ` · ${it.author.name}` : ''}</Text>
+            <Text size="small" color="color.text.subtle">{it.product === 'jira' ? 'Jira' : 'Confluence'} {it.kind === 'reply' ? 'reply (made internal)' : it.kind} · {it.trust === 'external' ? 'Outside author' : 'Staff'}{it.author?.name ? ` · ${it.author.name}` : ''}</Text>
           </Stack>) },
         { key: f.join(), content: (
           <Stack space="space.025">
@@ -106,7 +106,7 @@ function ReviewModal({ id, onClose, onDone }) {
     setBusy(decision); setErr('');
     try {
       await invoke('decide', { id, decision, learnPhrase: phrase?.value || '' });
-      const [title, body] = DONE_MSG[decision];
+      const [title, body] = it.kind === 'reply' ? { release: ['Made public', 'The customer can see the reply again.'], neutralise: ['Kept internal', 'The customer will not see this reply on the portal.'], delete: ['Deleted', 'The reply is gone from Jira.'] }[decision] : DONE_MSG[decision];
       flag(title, `${it.title}. ${body}${phrase ? ` Defang learned “${phrase.value}”.` : ''}`);
       onDone();
     } catch (e) { setErr(e.message || String(e)); setBusy(''); }
@@ -162,9 +162,14 @@ function ReviewModal({ id, onClose, onDone }) {
                 <Box xcss={hero}>
                   <Stack space="space.075">
                     <Text weight="bold">What each option does</Text>
-                    <Text>Remove attack: replaces the content with a warning. The original stays in Defang and can be restored.</Text>
-                    <Text>Mark as safe: puts back the cleaned copy and stops flagging this exact text.</Text>
-                    <Text>Delete: removes a comment from Jira for good. Descriptions and pages are never deleted, only replaced.</Text>
+                    {it.kind === 'reply' ? <>
+                      <Text>A staff reply that carried another customer’s data was made internal, so the customer cannot see it on the portal. Their notification email may already have been sent.</Text>
+                      <Text>Keep internal: the customer never sees it on the portal. Make public: the reply was fine after all.</Text>
+                    </> : <>
+                      <Text>Remove attack: replaces the content with a warning. The original stays in Defang and can be restored.</Text>
+                      <Text>Mark as safe: puts back the cleaned copy and stops flagging this exact text.</Text>
+                      <Text>Delete: removes a comment from Jira for good. Descriptions and pages are never deleted, only replaced.</Text>
+                    </>}
                   </Stack>
                 </Box>
               ) : null}
@@ -183,8 +188,8 @@ function ReviewModal({ id, onClose, onDone }) {
           <ButtonGroup label="Decision">
             <Button appearance="subtle" onClick={onClose}>{pending ? 'Cancel' : 'Close'}</Button>
             {pending ? <>
-              <LoadingButton isLoading={busy === 'release'} isDisabled={!!busy} onClick={() => decide('release')}>Mark as safe</LoadingButton>
-              <LoadingButton appearance="primary" isLoading={busy === 'neutralise'} isDisabled={!!busy} onClick={() => decide('neutralise')}>Remove attack</LoadingButton>
+              <LoadingButton isLoading={busy === 'release'} isDisabled={!!busy} onClick={() => decide('release')}>{it?.kind === 'reply' ? 'Make public' : 'Mark as safe'}</LoadingButton>
+              <LoadingButton appearance="primary" isLoading={busy === 'neutralise'} isDisabled={!!busy} onClick={() => decide('neutralise')}>{it?.kind === 'reply' ? 'Keep internal' : 'Remove attack'}</LoadingButton>
             </> : null}
             {it?.status === 'neutralised' ? <LoadingButton isLoading={busy === 'release'} onClick={() => decide('release')}>Restore cleaned copy</LoadingButton> : null}
           </ButtonGroup>
@@ -192,8 +197,8 @@ function ReviewModal({ id, onClose, onDone }) {
       </Modal>
       {confirmDelete ? (
         <Modal width="small" onClose={() => setConfirmDelete(false)} label="Confirm delete">
-          <ModalHeader><ModalTitle appearance="danger">Delete this {it?.kind === 'comment' ? 'comment' : 'content'}?</ModalTitle></ModalHeader>
-          <ModalBody><Text>{it?.kind === 'comment' ? `This removes the comment from ${it.location} permanently.` : 'Descriptions and pages are replaced with a warning instead of being deleted.'} The attack text stays in Defang’s audit trail.</Text></ModalBody>
+          <ModalHeader><ModalTitle appearance="danger">Delete this {it?.kind === 'comment' || it?.kind === 'reply' ? 'comment' : 'content'}?</ModalTitle></ModalHeader>
+          <ModalBody><Text>{it?.kind === 'comment' || it?.kind === 'reply' ? `This removes the comment from ${it.location} permanently.` : 'Descriptions and pages are replaced with a warning instead of being deleted.'} The attack text stays in Defang’s audit trail.</Text></ModalBody>
           <ModalFooter><ButtonGroup label="Confirm delete">
             <Button appearance="subtle" onClick={() => setConfirmDelete(false)}>Cancel</Button>
             <LoadingButton appearance="danger" isLoading={busy === 'delete'} onClick={() => { setConfirmDelete(false); decide('delete'); }}>Delete</LoadingButton>

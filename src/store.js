@@ -153,6 +153,11 @@ export async function unuseApproval(id) {
   await kvs.delete(`used:${id}`).catch(() => {});
 }
 
+// ---- replies Defang itself posted (already checked), so the backstop does not check them twice ----
+const postedKey = (t) => `posted:${sha(String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''))}`;
+export const markPostedViaDefang = (t) => kvs.set(postedKey(t), Date.now());
+export const postedViaDefang = async (t) => !!(await kvs.get(postedKey(t)));
+
 // ---- what each person's agent has read recently: the provenance for "does this reply carry someone else's data" ----
 const READ_TTL = 4 * 3600e3;
 export async function rememberRead(accountId, key, text) {

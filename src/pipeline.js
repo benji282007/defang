@@ -3,7 +3,9 @@ import { kvs } from '@forge/kvs';
 import { cleanAdf, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
 import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
-import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob } from './store.js';
+import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang } from './store.js';
+import { adfToText } from './core/clean.js';
+import { leakReasons } from './core/provenance.js';
 
 /** Your team = licensed Jira users. Customers, guests, apps and unlicensed accounts are outside. */
 export async function trustOf(user, settings) {
@@ -125,6 +127,7 @@ export async function handleJiraEvent(event) {
       trust: await trustOf(cm.author, settings), adf: cm.body, restricted: !!cm.visibility || cm.jsdPublic === false,
       apply: (adf) => A.updateComment(issueKey, cm.id, adf, cm.visibility), // keep restricted comments restricted
     }));
+    out.push(await backstopReply(cm, issueKey, settings, site));
   }
   // Issue edits that do not touch the description (status, assignee, ...) need no work.
   const descriptionChanged = event.eventType === 'avi:jira:created:issue'
@@ -145,6 +148,39 @@ export async function handleJiraEvent(event) {
   }
   return out;
 }
+
+/**
+ * Backstop for customer replies posted with tools other than Defang's (Atlassian's own MCP server, other Rovo actions,
+ * a person pasting an agent's answer). If the author's agent read other tickets through Defang recently and the public
+ * reply carries their data, Defang makes the comment internal and queues it for review. The customer's notification
+ * email may already have gone; the portal copy is contained.
+ */
+export async function backstopReply(cm, issueKey, settings, site = '') {
+  if (event_isPrivate(cm) || !cm.author?.accountId) return { backstop: 'not public' };
+  if ((await trustOf(cm.author, settings)) !== 'internal') return { backstop: 'not staff' };
+  const text = adfToText(cm.body);
+  if (await postedViaDefang(text)) return { backstop: 'posted by Defang' };
+  const reads = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey);
+  if (!reads.length) return { backstop: 'no recent reads' };
+  const issue = await A.getIssue(issueKey);
+  const reporter = issue.fields.reporter || issue.fields.creator;
+  if ((await trustOf(reporter, settings)) !== 'external') return { backstop: 'no customer on this issue' };
+  const comments = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id && c.jsdPublic !== false && !c.visibility);
+  const visible = [issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
+  const reasons = leakReasons(text, { visible, sources: reads });
+  if (!reasons.length) return { backstop: 'ok' };
+  await A.setCommentInternal(cm.id, true);
+  const item = await putItem({
+    ref: `jira:reply:${cm.id}`, product: 'jira', kind: 'reply', location: issueKey, title: `Reply on ${issueKey} made internal`,
+    url: `${site}/browse/${issueKey}?focusedCommentId=${cm.id}`, author: { id: cm.author.accountId, name: cm.author.displayName },
+    trust: 'internal', score: 0, reasons: reasons.map((r) => ({ name: 'provenance', label: r })), changes: [],
+    excerpt: text.slice(0, 600), status: 'pending',
+  });
+  await putBlob(item.id, 'original', JSON.stringify(cm.body), { once: true });
+  await audit({ action: 'reply_contained', itemId: item.id, ref: item.ref, by: 'Defang', detail: `${issueKey}: ${reasons.join('; ')}`.slice(0, 500) });
+  return { backstop: 'contained', itemId: item.id };
+}
+const event_isPrivate = (cm) => !!cm.visibility || cm.jsdPublic === false;
 
 // ---------- Confluence ----------
 // Confluence staff may hold only a Confluence licence, so any Atlassian account counts as staff here;
@@ -207,6 +243,14 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
     await kvs.set(`seen:${item.ref}`, fingerprint(adf));
   };
   let status = item.status;
+  if (kind === 'reply') { // a staff reply Defang made internal: release makes it public again
+    if (decision === 'release' || decision === 'restore_original') { await A.setCommentInternal(id, false); status = 'released'; }
+    else if (decision === 'delete') { await A.deleteComment(issueKey, id); status = 'deleted'; }
+    else status = 'neutralised'; // stays internal
+    const next = await updateItem(item.id, { status, decidedBy: by, decidedAt: Date.now() });
+    await audit({ action: decision, itemId: item.id, ref: item.ref, by, detail: `${item.title}: ${status === 'released' ? 'made public again' : status === 'deleted' ? 'deleted' : 'kept internal'}` });
+    return next;
+  }
   if (decision === 'release') { await putBack(cleanedJson); status = 'released'; }
   else if (decision === 'restore_original') { await putBack(originalJson); status = 'released'; }
   else if (decision === 'neutralise') {

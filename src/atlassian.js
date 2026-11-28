@@ -99,6 +99,9 @@ export const postComment = (key, body, internal) =>
     method: 'POST',
     body: JSON.stringify({ body, properties: [{ key: 'sd.public.comment', value: { internal: !!internal } }] }),
   }, 'user');
+// JSM: make a comment internal (staff only) or public again, without changing its text.
+export const setCommentInternal = (commentId, internal) =>
+  call('jira', route`/rest/api/3/comment/${commentId}/properties/sd.public.comment`, { method: 'PUT', body: JSON.stringify({ internal: !!internal }) });
 export const siteInfo = () => call('jira', route`/rest/api/3/serverInfo`);
 export async function accountTypeOf(accountId) {
   if (!accountId) return null;

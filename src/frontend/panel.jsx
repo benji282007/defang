@@ -56,7 +56,7 @@ function Panel() {
             <Inline space="space.100" alignBlock="center" shouldWrap>
               <Lozenge appearance={ap} isBold={!!bold}>{label}</Lozenge>
               {sev ? <Lozenge appearance={sev[0]}>{sev[1]}</Lozenge> : null}
-              <Text size="small" weight="medium">{it.kind === 'comment' ? 'Comment' : 'Description'}</Text>
+              <Text size="small" weight="medium">{{ comment: 'Comment', reply: 'Staff reply, made internal', description: 'Description' }[it.kind] || it.kind}</Text>
             </Inline>
             {what.slice(0, 3).map((w, i) => <Text key={i} size="small">{w}</Text>)}
             {what.length > 3 ? <Text size="small" color="color.text.subtle">and {what.length - 3} more</Text> : null}
