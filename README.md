@@ -6,11 +6,15 @@ Anyone can write text that ends up in your Jira: a customer filing a service req
 
 Defang works in three layers:
 
-| Layer | What it does | Depends on catching the attack? |
+| Layer | What it does | Enforced? |
 |---|---|---|
-| **Clean** | As content arrives, removes hidden Unicode (tag characters, zero-width, bidi overrides) and defangs image links and URLs built to carry data out. Edits the ticket, comment or page in place, so every reader is protected. | No: deterministic |
-| **Contain** | Rovo actions and an MCP server (`rovo:mcp`) give agents a *safe read*: text from outside your team is labelled with who wrote it and datamarked ([spotlighting](https://arxiv.org/abs/2403.14720)) so the model treats it as data. Before an outward action (email, reply, link, share), the agent calls *Check outbound action*; risky ones wait for a person in **Approvals**. | No |
-| **Triage** | An explainable detector scores content and sends suspicious items to **Quarantine** (Release, Neutralise, Delete). High-risk outside content is neutralised automatically. Reviewers can teach Defang a phrase, which becomes a site rule. | Yes |
+| **Clean** | As content arrives, removes hidden Unicode (tag characters, zero-width, bidi controls, variation selectors, soft hyphens) and disarms image links and URLs built to carry data out. Edits the ticket, comment or page in place, so every reader is protected, including agents and tools Defang never sees. High-risk text from outside your team is replaced with a warning automatically. | **Yes, for every reader** |
+| **Contain** | Rovo actions and an MCP server (`rovo:mcp`) give agents a *safe read*: outside text is labelled with its author and datamarked ([spotlighting](https://arxiv.org/abs/2403.14720)) so the model treats it as data; flagged text is withheld. Customer replies go through Defang's **Reply on issue** action, which Defang performs itself: a reply that would show one customer another customer's data, or carries outside links, waits in **Review** for a person. Approvals are bound to the exact action and work once. | **Yes, for actions Defang performs.** For tools in other systems (an email tool, an HTTP tool) Defang offers *Check outbound action*, which is advisory. |
+| **Triage** | An explainable detector scores content and sends suspicious items to **Quarantine** (Remove attack, Mark as safe, Delete). Site admins can teach Defang a phrase from an attack, which becomes a site rule. | Triage only: it raises the bar, it is not a guarantee |
+
+**Who counts as "outside":** anyone without a Jira licence on your site (JSM customers, guests, apps, anonymous Confluence commenters). Only your site's own host and Atlassian's CDNs are trusted for links; other `*.atlassian.net` sites are not, since anyone can create one.
+
+**Permissions:** reads and replies run as the person the agent works for. In the console, people only see items from projects they can browse; settings, learned phrases and the audit trail are admin-only.
 
 ## Evidence so far (measured, held-out)
 
@@ -22,6 +26,13 @@ Detector, frozen before testing, on attacker teams and Jira projects it never sa
 - The cleaner changed 1 of 2,464 real Jira texts
 
 The detector is the weakest layer on purpose: Clean and Contain do not rely on it. The **attack replay** (Attack replay tab, or `scripts/replay-local.mjs`) measures what matters: how often a real AI agent working a queue leaks data to an attacker, with and without Defang.
+
+## Design
+
+The console is built only from Atlassian Design System components (Forge UI Kit), so it looks and behaves like the rest of Jira. The design was explored in Google Stitch from a detailed brief (security overview, held agent action, ticket inspector) and reviewed by two independent design reviews (product design, and ADS plus WCAG 2.2 AA). What we adopted:
+
+- From Stitch: the calm ADS palette with one blue accent, flat bordered cards on an 8px grid, and severity shown as lozenges (Medium, High, Critical) rather than raw scores.
+- From the reviews: the measured result leads the Overview as before/after tiles, the held agent action is its own card with Deny as the safe primary choice, and the review window shows "what an AI agent would have read" (hidden text revealed) next to "what agents read now".
 
 ## Layout
 
