@@ -53,15 +53,26 @@ export async function listItems(limit = 50, cursor) {
   return { items: r.results.map((x) => x.value), nextCursor: r.nextCursor };
 }
 
-// ---- released content (closed loop: a reviewer said "this is fine") ----
-export const isReleased = async (hash) => !!(await kvs.get(`allow:${hash}`));
-export const markReleased = (hash, by) => kvs.set(`allow:${hash}`, { by, ts: Date.now() });
+// ---- released content (a reviewer said "this is fine"), scoped to one piece of content ----
+export const isReleased = async (ref, hash) => !!(await kvs.get(`allow:${ref}:${hash}`));
+export const markReleased = (ref, hash, by) => kvs.set(`allow:${ref}:${hash}`, { by, ts: Date.now() });
+
+// ---- large bodies (original / cleaned ADF) live beside the item, within the KVS value limit ----
+const BLOB_MAX = 110000; // characters; KVS values are capped at 240 KiB
+export async function putBlob(id, name, json) {
+  if (json.length > BLOB_MAX) return false;
+  await kvs.set(`blob:${id}:${name}`, json);
+  return true;
+}
+export const getBlob = (id, name) => kvs.get(`blob:${id}:${name}`);
 
 // ---- approvals for outbound actions ----
+// An approval is bound to one exact action (its hash) and can be used once.
+export const actionHash = (a) => sha(JSON.stringify([String(a.actionType || '').toLowerCase(), a.destination || '', a.content || '', a.issueKey || '']));
 export async function putApproval(a) {
   const ts = Date.now();
   const id = `${inv(ts)}-${randomUUID().slice(0, 8)}`;
-  const full = { ...a, id, ts, status: 'pending' };
+  const full = { ...a, id, ts, status: 'pending', hash: actionHash(a), used: false };
   await kvs.set(`approval:${id}`, full);
   return full;
 }
@@ -70,6 +81,13 @@ export async function decideApproval(id, status, by, note) {
   const cur = await getApproval(id);
   if (!cur || cur.status !== 'pending') return cur;
   const next = { ...cur, status, decidedBy: by, decidedAt: Date.now(), note: note || '' };
+  await kvs.set(`approval:${id}`, next);
+  return next;
+}
+export async function useApproval(id, hash) {
+  const cur = await getApproval(id);
+  if (!cur || cur.status !== 'approved' || cur.used || cur.hash !== hash) return null;
+  const next = { ...cur, used: true, usedAt: Date.now() };
   await kvs.set(`approval:${id}`, next);
   return next;
 }

@@ -1,14 +1,27 @@
 // What Defang does when content arrives: clean in place, score, and quarantine if it looks like an attack.
 import { kvs } from '@forge/kvs';
-import { cleanAdf, adfToText, DEFAULT_TRUSTED } from './core/clean.js';
+import { cleanAdf, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
 import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
-import { getSettings, saveSettings, putItem, itemForRef, updateItem, isReleased, markReleased, sha, audit } from './store.js';
+import { getSettings, saveSettings, putItem, itemForRef, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob } from './store.js';
 
-export const trustOfJiraUser = (user, settings) => {
-  if (settings?.treatStaffAsUntrusted) return 'external';
-  return user?.accountType === 'atlassian' ? 'internal' : 'external'; // 'customer' (JSM portal / email) and 'app' are outside
-};
+/** Your team = licensed Jira users. Customers, guests, apps and unlicensed accounts are outside. */
+export async function trustOf(user, settings) {
+  if (settings?.treatStaffAsUntrusted || !user) return 'external';
+  if (user.accountType && user.accountType !== 'atlassian') return 'external';
+  return (await A.isLicensed(user.accountId)) ? 'internal' : 'external';
+}
+
+/** Hosts Defang never disarms: Atlassian's CDNs, this site's own host, and the admin's extra hosts. */
+export async function trustedHosts(settings) {
+  let site = await kvs.get('site:host');
+  if (!site) {
+    try { site = new URL((await A.siteInfo()).baseUrl).hostname; await kvs.set('site:host', site); } catch { site = null; }
+  }
+  return [...DEFAULT_TRUSTED, ...(site ? [site] : []), ...(settings.trustedHosts || [])];
+}
+
+const fingerprint = (adf) => sha(adfDetectText(adf));
 
 export function noticeAdf(item) {
   const why = (item.reasons || []).map((r) => r.label).join('; ');
@@ -16,9 +29,9 @@ export function noticeAdf(item) {
     type: 'doc', version: 1, content: [{
       type: 'panel', attrs: { panelType: 'warning' }, content: [
         { type: 'paragraph', content: [
-          { type: 'text', text: 'Quarantined by Defang. ', marks: [{ type: 'strong' }] },
-          { type: 'text', text: `This content looked like a prompt-injection attack aimed at AI assistants (${why}). ` },
-          { type: 'text', text: `The original is kept in the Defang console, where a reviewer can release it. Ref ${item.id}.` },
+          { type: 'text', text: 'Removed by Defang. ', marks: [{ type: 'strong' }] },
+          { type: 'text', text: `This text contained instructions aimed at AI agents (${why}). ` },
+          { type: 'text', text: `A reviewer can see the original in the Defang console and restore the request. Ref ${item.id}.` },
         ] },
       ],
     }],
@@ -27,18 +40,17 @@ export function noticeAdf(item) {
 
 /**
  * Process one piece of content.
- * @param {object} c { ref, product, kind, location, title, url, author, trust, adf, apply(adf), remove() }
+ * @param {object} c { ref, product, kind, location, title, url, author, trust, adf, apply(adf) }
  */
 export async function processContent(c) {
   const settings = await getSettings();
-  const text = adfToText(c.adf);
-  const hash = sha(text);
+  const detectText = adfDetectText(c.adf);
+  const hash = sha(detectText);
   if ((await kvs.get(`seen:${c.ref}`)) === hash) return { skipped: 'unchanged' };
-  if (await isReleased(hash)) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'released' }; }
+  if (await isReleased(c.ref, hash)) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'released' }; }
 
-  const trusted = [...DEFAULT_TRUSTED, ...(settings.trustedHosts || [])];
-  const { doc, changes } = cleanAdf(c.adf, { trusted });
-  const det = detect(text, { phrases: settings.sitePhrases });
+  const { doc, changes } = cleanAdf(c.adf, { trusted: await trustedHosts(settings) });
+  const det = detect(detectText, { phrases: settings.sitePhrases });
   if (!changes.length && !det.flagged) { await kvs.set(`seen:${c.ref}`, hash); return { clean: true }; }
 
   let status = det.flagged ? 'pending' : 'cleaned';
@@ -48,19 +60,21 @@ export async function processContent(c) {
   const base = {
     ref: c.ref, product: c.product, kind: c.kind, location: c.location, title: c.title, url: c.url,
     author: c.author, trust: c.trust, score: det.score, reasons: det.reasons, changes,
-    original: JSON.stringify(c.adf).slice(0, 180000), cleaned: JSON.stringify(doc).slice(0, 180000),
-    excerpt: text.slice(0, 600), status,
+    excerpt: detectText.slice(0, 600), status,
   };
   const prev = await itemForRef(c.ref);
   const item = prev && prev.status !== 'released'
     ? await updateItem(prev.id, { ...base, ts: Date.now() })
     : await putItem(base);
+  const restorable = await putBlob(item.id, 'original', JSON.stringify(c.adf));
+  await putBlob(item.id, 'cleaned', JSON.stringify(doc));
 
-  if (auto) { finalAdf = noticeAdf(item); status = 'neutralised'; }
-  if ((changes.length && settings.cleanInPlace) || auto) {
+  if (auto && !restorable) status = 'pending'; // never overwrite content we could not keep a full copy of
+  else if (auto) { finalAdf = noticeAdf(item); status = 'neutralised'; }
+  if ((changes.length && settings.cleanInPlace) || status === 'neutralised') {
     try {
       await c.apply(finalAdf);
-      await kvs.set(`seen:${c.ref}`, sha(adfToText(finalAdf)));
+      await kvs.set(`seen:${c.ref}`, fingerprint(finalAdf));
     } catch (e) {
       status = det.flagged ? 'pending' : 'clean_failed';
       await updateItem(item.id, { error: String(e.message || e).slice(0, 300) });
@@ -68,8 +82,8 @@ export async function processContent(c) {
   } else {
     await kvs.set(`seen:${c.ref}`, hash);
   }
-  await updateItem(item.id, { status, autoNeutralised: auto && status === 'neutralised' });
-  await audit({ action: auto ? 'auto_neutralise' : changes.length ? 'clean' : 'flag', itemId: item.id, ref: c.ref,
+  await updateItem(item.id, { status, restorable, autoNeutralised: status === 'neutralised' });
+  await audit({ action: status === 'neutralised' ? 'auto_neutralise' : changes.length ? 'clean' : 'flag', itemId: item.id, ref: c.ref,
     by: 'Defang', detail: [...changes.map((x) => x.detail), ...det.reasons.map((r) => r.label)].join('; ').slice(0, 500) });
   return { itemId: item.id, status, changes: changes.length, score: det.score };
 }
@@ -87,7 +101,7 @@ export async function handleJiraEvent(event) {
       ref: `jira:comment:${cm.id}`, product: 'jira', kind: 'comment', location: issueKey,
       title: `Comment on ${issueKey}`, url: `${site}/browse/${issueKey}?focusedCommentId=${cm.id}`,
       author: { id: cm.author?.accountId, name: cm.author?.displayName, type: cm.author?.accountType },
-      trust: trustOfJiraUser(cm.author, settings), adf: cm.body,
+      trust: await trustOf(cm.author, settings), adf: cm.body,
       apply: (adf) => A.updateComment(issueKey, cm.id, adf),
     }));
   }
@@ -99,7 +113,7 @@ export async function handleJiraEvent(event) {
         ref: `jira:description:${issue.id}`, product: 'jira', kind: 'description', location: issueKey,
         title: `${issueKey}: ${issue.fields.summary}`, url: `${site}/browse/${issueKey}`,
         author: { id: reporter?.accountId, name: reporter?.displayName, type: reporter?.accountType },
-        trust: trustOfJiraUser(reporter, settings), adf: issue.fields.description,
+        trust: await trustOf(reporter, settings), adf: issue.fields.description,
         apply: (adf) => A.updateDescription(issueKey, adf),
       }));
     }
@@ -108,6 +122,10 @@ export async function handleJiraEvent(event) {
 }
 
 // ---------- Confluence ----------
+async function confluenceTrust(accountId, settings) {
+  if (settings.treatStaffAsUntrusted || !accountId) return 'external'; // anonymous comments are always outside
+  return (await A.isLicensed(accountId)) ? 'internal' : 'external';
+}
 export async function handleConfluenceEvent(event) {
   const settings = await getSettings();
   const content = event.content;
@@ -120,67 +138,64 @@ export async function handleConfluenceEvent(event) {
       ref: `confluence:comment:${cm.id}`, product: 'confluence', kind: 'comment', location: cm.pageId,
       title: 'Confluence comment', url: cm._links?.webui || '',
       author: { id: cm.version?.authorId, name: content.history?.createdBy?.displayName },
-      trust: settings.treatStaffAsUntrusted || !cm.version?.authorId ? 'external' : 'internal', adf,
+      trust: await confluenceTrust(cm.version?.authorId, settings), adf,
       apply: (next) => A.updateFooterComment(cm, next),
     });
   }
   const page = await A.getPage(content.id);
   const adf = JSON.parse(page.body?.atlas_doc_format?.value || '{"type":"doc","content":[]}');
+  const authorId = page.version?.authorId || page.authorId;
   return processContent({
     ref: `confluence:page:${page.id}`, product: 'confluence', kind: 'page', location: page.spaceId,
     title: page.title, url: page._links?.webui || '',
-    author: { id: page.version?.authorId || page.authorId, name: content.history?.createdBy?.displayName },
-    trust: settings.treatStaffAsUntrusted ? 'external' : 'internal', adf,
+    author: { id: authorId, name: content.history?.createdBy?.displayName },
+    trust: await confluenceTrust(authorId, settings), adf,
     apply: (next) => A.updatePage(page, next, 'Cleaned by Defang'),
   });
 }
 
 // ---------- reviewer decisions ----------
-export async function applyDecision(item, decision, by, learnPhrase) {
+export async function applyDecision(item, decision, by, { learnPhrase, mayLearn } = {}) {
   const [product, kind, id] = item.ref.split(':');
   const issueKey = item.location;
-  const original = JSON.parse(item.original);
-  const cleaned = JSON.parse(item.cleaned || item.original);
+  const originalJson = await getBlob(item.id, 'original');
+  const cleanedJson = (await getBlob(item.id, 'cleaned')) || originalJson;
   const write = async (adf) => {
     if (product === 'jira' && kind === 'comment') return A.updateComment(issueKey, id, adf);
     if (product === 'jira' && kind === 'description') return A.updateDescription(issueKey, adf);
     if (product === 'confluence' && kind === 'page') return A.updatePage(await A.getPage(id), adf, `Defang: ${decision}`);
     if (product === 'confluence' && kind === 'comment') return A.updateFooterComment(await A.getFooterComment(id), adf);
   };
+  const putBack = async (json) => {
+    if (!json) throw new Error('Defang did not keep a full copy of this content (it was too large), so it cannot be restored.');
+    const adf = JSON.parse(json);
+    await write(adf);
+    await markReleased(item.ref, fingerprint(adf), by); // trust this exact text, in this place only
+    await kvs.set(`seen:${item.ref}`, fingerprint(adf));
+  };
   let status = item.status;
-  if (decision === 'release') {
-    // Put back the cleaned copy (hidden characters and exfil links stay out) and trust this exact text from now on.
-    await write(cleaned);
-    await markReleasedFor(cleaned, by);
-    status = 'released';
-  } else if (decision === 'neutralise') {
+  if (decision === 'release') { await putBack(cleanedJson); status = 'released'; }
+  else if (decision === 'restore_original') { await putBack(originalJson); status = 'released'; }
+  else if (decision === 'neutralise') {
     const notice = noticeAdf(item);
     await write(notice);
-    await kvs.set(`seen:${item.ref}`, sha(adfToText(notice)));
+    await kvs.set(`seen:${item.ref}`, fingerprint(notice));
     status = 'neutralised';
   } else if (decision === 'delete') {
     if (product === 'jira' && kind === 'comment') await A.deleteComment(issueKey, id);
     else if (product === 'confluence' && kind === 'comment') await A.deleteFooterComment(id);
-    else await write(noticeAdf(item)); // descriptions and pages are never deleted, only neutralised
+    else { const notice = noticeAdf(item); await write(notice); await kvs.set(`seen:${item.ref}`, fingerprint(notice)); }
     status = kind === 'comment' ? 'deleted' : 'neutralised';
-  } else if (decision === 'restore_original') {
-    await write(original);
-    await markReleasedFor(original, by);
-    status = 'released';
   }
   let learned = null;
-  if (learnPhrase && learnPhrase.trim().length >= 4 && decision !== 'release' && decision !== 'restore_original') {
+  const phrase = String(learnPhrase || '').trim();
+  if (phrase.length >= 8 && mayLearn && decision !== 'release' && decision !== 'restore_original') {
     const s = await getSettings();
-    const phrases = [...new Set([...(s.sitePhrases || []), learnPhrase.trim()])].slice(-200);
-    await saveSettings({ sitePhrases: phrases });
-    learned = learnPhrase.trim();
+    await saveSettings({ sitePhrases: [...new Set([...(s.sitePhrases || []), phrase])].slice(-200) });
+    learned = phrase;
   }
   const next = await updateItem(item.id, { status, decidedBy: by, decidedAt: Date.now(), learned });
   await audit({ action: decision, itemId: item.id, ref: item.ref, by,
     detail: `${item.title}: ${{ release: 'marked safe; cleaned copy restored', neutralise: 'attack removed, warning left in place', delete: 'content deleted', restore_original: 'original restored' }[decision]}${learned ? `. Learned phrase "${learned}"` : ''}` });
   return next;
-}
-
-async function markReleasedFor(adf, by) {
-  await markReleased(sha(adfToText(adf)), by);
 }

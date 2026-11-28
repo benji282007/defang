@@ -124,6 +124,35 @@ modules:
           required: true
           description: The approval ID returned by Check outbound action
 
+    - key: defang-reply-on-issue
+      name: Reply on issue
+      function: actReplyOnIssue
+      actionVerb: CREATE
+      description: |
+        Post a reply or internal note on a Jira or JSM issue through Defang. Public replies on issues with
+        outside participants are checked first and may be held for a person to approve.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The issue to reply on, for example HELP-12
+        text:
+          title: Text
+          type: string
+          required: true
+          description: The reply text
+        visibility:
+          title: Visibility
+          type: string
+          required: false
+          description: public (the customer sees it, the default) or internal (staff only)
+        approvalId:
+          title: Approval ID
+          type: string
+          required: false
+          description: Only when retrying a reply a person has approved
+
   rovo:agent:
     - key: defang-guard
       name: Defang Guard
@@ -140,6 +169,7 @@ modules:
         - defang-scan-text
         - defang-check-outbound
         - defang-approval-status
+        - defang-reply-on-issue
 
   rovo:mcp:
     - key: defang-mcp
@@ -150,6 +180,7 @@ modules:
         - defang-scan-text
         - defang-check-outbound
         - defang-approval-status
+        - defang-reply-on-issue
 
   function:
     - key: onJiraEvent
@@ -168,6 +199,8 @@ modules:
       handler: index.actCheckOutbound
     - key: actApprovalStatus
       handler: index.actApprovalStatus
+    - key: actReplyOnIssue
+      handler: index.actReplyOnIssue
 
 resources:
   - key: console

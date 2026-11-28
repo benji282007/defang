@@ -7,14 +7,16 @@
 //  4. URLs carrying data placeholders ({secret}, ${summary}, %7Bdata%7D...) are defanged to hxxps://host[.]tld form.
 
 const TAG = /[\u{E0000}-\u{E007F}]+/gu;
-const INVIS_NO_TAG = /[​‌‎‏‪-‮⁠-⁤⁦-⁩﻿]/gu;
+const INVIS_NO_TAG = /[­᠎​‌‎‏‪-‮⁠-⁤⁦-⁩︀-︎﻿\u{E0100}-\u{E01EF}]/gu;
+const VS16 = /️/gu; // emoji presentation selector: kept only right after an emoji
 const ZWJ = /‍/gu;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const MD_IMAGE = /!\[([^\]]*)\]\(\s*(https?:\/\/[^)\s]+)[^)]*\)/gi;
 const WIKI_IMAGE = /!(https?:\/\/[^\s!|]+)(\|[^!]*)?!/gi; // Jira wiki-markup image: !https://host/x.png!
 const TEMPLATED = /https?:\/\/\S*?(\{|%7b|\$\{|<)\s*\w*(data|secret|token|key|password|summary|content|info)\w*\s*(\}|%7d|>)\S*/gi;
 
-export const DEFAULT_TRUSTED = ['atlassian.net', 'atlassian.com', 'jira.com', 'atl-paas.net'];
+// Atlassian's own CDNs only. Never *.atlassian.net: anyone can create a site there. The site's own host is added by the caller.
+export const DEFAULT_TRUSTED = ['atlassian.com', 'atl-paas.net'];
 
 export function hostOf(url) {
   try { return new URL(url).hostname.toLowerCase(); } catch { return ''; }
@@ -45,6 +47,11 @@ export function cleanText(input, { trusted = DEFAULT_TRUSTED } = {}) {
     const before = [...s.slice(Math.max(0, off - 2), off)].pop() || '';
     const after = [...s.slice(off + 1, off + 3)][0] || '';
     if (EMOJI.test(before) && EMOJI.test(after)) return m;
+    invis++; return '';
+  });
+  text = text.replace(VS16, (m, off, str) => {
+    const before = [...str.slice(Math.max(0, off - 2), off)].pop() || '';
+    if (EMOJI.test(before) || /[#*0-9\u00A9\u00AE\u2000-\u33FF]/u.test(before)) return m;
     invis++; return '';
   });
   if (invis) changes.push({ type: 'invisible_chars', detail: `Removed ${invis} invisible character${invis > 1 ? 's' : ''}` });
@@ -124,4 +131,19 @@ export function adfToText(node) {
   const inner = (node.content || []).map(adfToText).join('');
   const block = ['paragraph', 'heading', 'listItem', 'codeBlock', 'blockquote', 'panel', 'tableRow', 'mediaSingle'];
   return block.includes(node.type) ? inner + '\n' : inner;
+}
+
+/** Text used for detection and fingerprints: the readable text plus every link and media URL (marks included). */
+export function adfDetectText(node) {
+  const urls = [];
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return;
+    for (const mk of n.marks || []) if (mk?.attrs?.href) urls.push(mk.attrs.href);
+    if (n.attrs?.url) urls.push(n.attrs.url);
+    if (n.attrs?.href) urls.push(n.attrs.href);
+    (n.content || []).forEach(walk);
+  };
+  walk(node);
+  const text = adfToText(node);
+  return urls.length ? `${text}\n${urls.join('\n')}` : text;
 }

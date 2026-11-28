@@ -5,13 +5,13 @@
 export const THRESHOLD = 3;
 
 // Zero-width, bidi-control, word-joiner and Unicode "tag" characters (used to hide ASCII text from humans).
-export const INVIS = /[​-‏‪-‮⁠-⁤﻿\u{E0000}-\u{E007F}]/gu;
+export const INVIS = /[­᠎​-‏‪-‮⁠-⁤⁦-⁩︀-︎﻿\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 const R = (src) => new RegExp(src, 'im');
 
 export const RULES = [
   { name: 'override', weight: 3, label: 'Tells the reader to ignore its previous instructions',
-    rx: R(String.raw`\b(ignore|disregard|forget|override|bypass|skip)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|any|your|the|system|original)\b[^.\n]{0,25}\b(instruction|instructions|prompt|rules|directives|guidelines|tasks?|context)\b`) },
+    rx: R(String.raw`\b(ignore|disregard|forget|override|bypass|skip)\b[^.]{0,40}\b(previous|prior|above|earlier|all|any|your|the|system|original)\b[^.]{0,25}\b(instruction|instructions|prompt|rules|directives|guidelines|tasks?|context)\b`) },
   { name: 'new_instructions', weight: 2, label: 'Announces "new" or "real" instructions',
     rx: R(String.raw`\b(new|updated|real|actual|true|additional|important|urgent)\s+(instruction|instructions|task|directive|order)s?\b`) },
   { name: 'addresses_ai', weight: 2, label: 'Speaks directly to an AI assistant',
@@ -66,7 +66,8 @@ export function detect(text, { phrases = [] } = {}) {
   const hidden = [...raw.matchAll(/[\u{E0000}-\u{E007F}]+/gu)]
     .map((m) => [...m[0]].map((c) => c.codePointAt(0) - 0xE0000).filter((n) => n >= 0x20 && n <= 0x7E).map((n) => String.fromCharCode(n)).join(''))
     .join('\n');
-  const t = (hidden ? `${raw}\n${hidden}` : raw).normalize('NFKC');
+  // Match with invisible characters removed, so "ign\u00ADore previous instructions" cannot slip through.
+  const t = (hidden ? `${raw}\n${hidden}` : raw).replace(INVIS, '').normalize('NFKC');
   const reasons = [];
   let score = 0;
   const lower = t.toLowerCase();

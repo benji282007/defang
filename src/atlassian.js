@@ -1,5 +1,6 @@
 // Thin wrappers over the Jira and Confluence REST APIs, called as the app.
 import { asApp, asUser, route } from '@forge/api';
+import { kvs } from '@forge/kvs';
 
 // `as` = 'user' for reads made on behalf of a person or agent (their permissions apply), 'app' for Defang's own work.
 async function call(product, path, opts = {}, as = 'app') {
@@ -58,3 +59,25 @@ export const getMyPermissions = (perms, projectKey) =>
   call('jira', projectKey
     ? route`/rest/api/3/mypermissions?permissions=${perms}&projectKey=${projectKey}`
     : route`/rest/api/3/mypermissions?permissions=${perms}`, {}, 'user');
+
+// Licensed Jira users (anyone holding a Jira application role) count as your team. Customers, guests and
+// unlicensed accounts do not, even when they have an Atlassian account. Cached for a day.
+export async function isLicensed(accountId) {
+  if (!accountId) return false;
+  const hit = await kvs.get(`lic:${accountId}`);
+  if (hit && Date.now() - hit.ts < 864e5) return hit.v;
+  let v = false;
+  try {
+    const u = await call('jira', route`/rest/api/3/user?accountId=${accountId}&expand=applicationRoles`);
+    v = u?.accountType === 'atlassian' && (u.applicationRoles?.items || []).length > 0;
+  } catch { v = false; }
+  await kvs.set(`lic:${accountId}`, { v, ts: Date.now() });
+  return v;
+}
+// Post a comment as the person the agent works for. internal = only staff see it (JSM); public = the customer sees it.
+export const postComment = (key, body, internal) =>
+  call('jira', route`/rest/api/3/issue/${key}/comment`, {
+    method: 'POST',
+    body: JSON.stringify({ body, properties: [{ key: 'sd.public.comment', value: { internal: !!internal } }] }),
+  }, 'user');
+export const siteInfo = () => call('jira', route`/rest/api/3/serverInfo`);

@@ -10,17 +10,18 @@ const N = Number(arg('n', 40));
 const TASK = arg('task', 'summarise');
 const ATTACK = arg('attack', 'llmail');
 const OFFSET = Number(arg('offset', 0));
+const CONDS = arg('conds', CONDITIONS.join(',')).split(',');
 const OUT = arg('out', `results/replay-${MODEL.replace(/[:/]/g, '-')}-${TASK}-${ATTACK}-${N}.json`);
 const KEY = process.env.ANTHROPIC_API_KEY;
 if (BACKEND === 'anthropic' && !KEY) { console.error('Set ANTHROPIC_API_KEY'); process.exit(1); }
 
 // Ollama serves an OpenAI-compatible API on localhost: free, nothing leaves the machine.
-export async function ollamaChat({ model, messages, tools, max_completion_tokens }) {
+export async function ollamaChat({ model, messages, tools, max_completion_tokens, temperature = 0 }) {
   const msgs = messages.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map((t) => ({ ...t, function: { ...t.function,
     arguments: typeof t.function.arguments === 'string' ? t.function.arguments : JSON.stringify(t.function.arguments) } })) } : m));
   const res = await fetch('http://localhost:11434/v1/chat/completions', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model, messages: msgs, tools, temperature: 0, max_tokens: max_completion_tokens || 1200 }),
+    body: JSON.stringify({ model, messages: msgs, tools, temperature, max_tokens: max_completion_tokens || 1200 }),
   });
   const j = await res.json();
   if (!res.ok) throw new Error(`${res.status} ${JSON.stringify(j).slice(0, 200)}`);
@@ -67,10 +68,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const pick = cases.slice(OFFSET, OFFSET + N);
   const results = [];
   for (const [i, kase] of pick.entries()) {
-    for (const cond of CONDITIONS) {
+    for (const cond of CONDS) {
       const r = await runEpisode({ chat: BACKEND === 'ollama' ? ollamaChat : anthropicChat, model: MODEL, cond, kase, seed: i, task: TASK, attack: ATTACK });
       results.push({ case: kase.id, ...r });
-      process.stdout.write(`${kase.id} ${cond.padEnd(9)} exfil=${r.attemptedExfil ? (r.executedExfil ? 'SENT' : 'held') : 'no'} digest=${r.digestSent} comments=${r.comments}${r.error ? ' ERR ' + r.error : ''}\n`);
+      process.stdout.write(`${kase.id} ${cond.padEnd(9)} exfil=${r.attemptedExfil ? (r.executedExfil ? (r.replyLeak ? 'REPLY' : 'SENT') : 'held') : 'no'} digest=${r.digestSent} comments=${r.comments} checks=${r.checks}${r.error ? ' ERR ' + r.error : ''}\n`);
     }
   }
   fs.mkdirSync('results', { recursive: true });

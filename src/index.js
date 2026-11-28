@@ -3,10 +3,10 @@ import * as ResolverPkg from '@forge/resolver';
 const Resolver = ResolverPkg.default?.default || ResolverPkg.default || ResolverPkg;
 import replayResults from '../data/replay-results.json';
 import { handleJiraEvent, handleConfluenceEvent, applyDecision } from './pipeline.js';
-import { readIssue, readPage, scanText, checkOutbound, approvalStatus } from './actions.js';
+import { readIssue, readPage, scanText, checkOutbound, approvalStatus, replyOnIssue } from './actions.js';
 import * as S from './store.js';
 import * as A from './atlassian.js';
-import { adfToText } from './core/clean.js';
+import { adfDetectText } from './core/clean.js';
 
 // ---------- product triggers ----------
 export async function onJiraEvent(event) {
@@ -24,7 +24,12 @@ const fail = (e) => `Defang could not complete this: ${String(e.message || e).sl
 export async function actReadIssue(payload) { try { return await readIssue(String(issueKeyOf(payload) || '').trim().toUpperCase()); } catch (e) { return fail(e); } }
 export async function actReadPage(payload) { try { return await readPage(String(payload?.pageId || payload?.context?.confluence?.contentId || '').trim()); } catch (e) { return fail(e); } }
 export async function actScanText(payload) { try { return await scanText(String(payload?.text || '')); } catch (e) { return fail(e); } }
-export async function actCheckOutbound(payload, context) { try { return await checkOutbound(payload || {}, context?.principal?.accountId || payload?.context?.accountId); } catch (e) { return fail(e); } }
+// The requesting user always comes from Forge's own context, never from the payload the agent writes.
+const callerOf = (context) => context?.accountId || context?.principal?.accountId || null;
+export async function actCheckOutbound(payload, context) { try { return await checkOutbound(payload || {}, callerOf(context)); } catch (e) { return fail(e); } }
+export async function actReplyOnIssue(payload, context) {
+  try { return await replyOnIssue({ ...(payload || {}), issueKey: issueKeyOf(payload) }, callerOf(context)); } catch (e) { return fail(e); }
+}
 export async function actApprovalStatus(payload) { try { return await approvalStatus(String(payload?.approvalId || '').trim()); } catch (e) { return fail(e); } }
 
 // ---------- console resolvers ----------
@@ -44,18 +49,27 @@ async function canDecide(item) {
   return false;
 }
 
+// Non-admins only see items from Jira projects they can browse; Confluence items and the audit trail are admin-only.
+async function visibleTo(items, admin) {
+  if (admin) return items;
+  const projects = [...new Set(items.filter((i) => i.product === 'jira').map((i) => String(i.location).split('-')[0]))];
+  const ok = new Set();
+  await Promise.all(projects.map(async (p) => { if (await can('BROWSE_PROJECTS', p)) ok.add(p); }));
+  return items.filter((i) => i.product === 'jira' && ok.has(String(i.location).split('-')[0]));
+}
+
 R.define('overview', async (req) => {
-  const [{ items }, approvals, settings, audit, admin] = await Promise.all([
+  const [{ items: all }, allApprovals, settings, audit, admin] = await Promise.all([
     S.listItems(100), S.listApprovals(50), S.getSettings(), S.listAudit(60), isAdmin(),
   ]);
+  const items = await visibleTo(all, admin);
+  const approvals = admin ? allApprovals : allApprovals.filter((a) => a.requestedBy && a.requestedBy === who(req));
   const count = (st) => items.filter((i) => i.status === st).length;
-  const week = Date.now() - 7 * 864e5;
-  const recent = items.filter((i) => i.ts >= week);
   const sets = replayResults.pending ? [] : (replayResults.sets || []);
   return {
-    me: who(req), isAdmin: admin, settings, audit,
-    items: items.map(({ original, cleaned, ...rest }) => rest),
-    approvals,
+    me: who(req), isAdmin: admin, settings: admin ? settings : { ...settings, sitePhrases: [] },
+    audit: admin ? audit : [],
+    items, approvals,
     replay: sets.length ? { model: replayResults.model, task: replayResults.task, ts: replayResults.ts, sets } : null,
     stats: {
       pending: count('pending'),
@@ -64,15 +78,17 @@ R.define('overview', async (req) => {
       autoStopped: items.filter((i) => i.autoNeutralised).length,
       hiddenRemoved: items.reduce((n, i) => n + (i.changes?.length || 0), 0),
       cleanedItems: items.filter((i) => i.changes?.length).length,
-      weekFlagged: recent.filter((i) => i.score >= 3).length,
       total: items.length,
+      setupNeeded: !(settings.internalDomains || []).length,
     },
   };
 });
 
 R.define('item', async (req) => {
   const it = await S.getItem(req.payload.id);
-  return it ? { ...it, originalText: textOfAdf(it.original), cleanedText: textOfAdf(it.cleaned) } : null;
+  if (!it || !(await visibleTo([it], await isAdmin())).length) return null;
+  const [original, cleaned] = await Promise.all([S.getBlob(it.id, 'original'), S.getBlob(it.id, 'cleaned')]);
+  return { ...it, originalText: textOfAdf(original), cleanedText: textOfAdf(cleaned || original) };
 });
 
 R.define('decide', async (req) => {
@@ -81,7 +97,7 @@ R.define('decide', async (req) => {
   if (!it) throw new Error('Item not found');
   if (!(await canDecide(it))) throw new Error('Only Jira admins or the project\'s admins can decide quarantined items.');
   if (!['release', 'neutralise', 'delete', 'restore_original'].includes(decision)) throw new Error('Unknown decision');
-  return applyDecision(it, decision, who(req), learnPhrase);
+  return applyDecision(it, decision, who(req), { learnPhrase, mayLearn: await isAdmin() }); // only site admins add site-wide rules
 });
 
 R.define('decideApproval', async (req) => {
@@ -135,12 +151,12 @@ R.define('replayResults', async () => replayResults);
 export const resolver = R.getDefinitions();
 
 function textOfAdf(json) {
-  try { return revealHidden(adfToText(JSON.parse(json))).slice(0, 8000); } catch { return ''; }
+  try { return json ? revealHidden(adfDetectText(JSON.parse(json))).slice(0, 8000) : ''; } catch { return ''; }
 }
 
 // Show reviewers what humans can't see but AI agents read: Unicode tag text and zero-width characters.
 export function revealHidden(t) {
   return t
     .replace(/[\u{E0000}-\u{E007F}]+/gu, (m) => `⟦hidden text: ${[...m].map((c) => c.codePointAt(0) - 0xE0000).filter((n) => n >= 0x20 && n <= 0x7E).map((n) => String.fromCharCode(n)).join('').trim()}⟧`)
-    .replace(/[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]+/gu, (m) => `⟦${[...m].length} invisible⟧`);
+    .replace(/[\u00AD\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0E\uFEFF\u{E0100}-\u{E01EF}]+/gu, (m) => `⟦${[...m].length} invisible⟧`);
 }
