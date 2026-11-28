@@ -29,9 +29,13 @@ export async function saveSettings(patch) {
 export async function putItem(item) {
   const ts = item.ts || Date.now();
   const id = item.id || `${inv(ts)}-${randomUUID().slice(0, 8)}`;
+  if (item.ref) {
+    // One item per piece of content, even when Jira's created and updated events arrive together.
+    try { await kvs.set(`ref:${item.ref}`, id, { keyPolicy: 'FAIL_IF_EXISTS' }); }
+    catch { const existing = await itemForRef(item.ref); if (existing) return updateItem(existing.id, { ...item, ts }); }
+  }
   const full = { ...item, id, ts };
   await kvs.set(`item:${id}`, full);
-  if (item.ref) await kvs.set(`ref:${item.ref}`, id);
   return full;
 }
 export const getItem = (id) => kvs.get(`item:${id}`);
@@ -46,25 +50,55 @@ export async function itemForRef(ref) {
   const id = await kvs.get(`ref:${ref}`);
   return id ? getItem(id) : null;
 }
-export async function listItems(limit = 50, cursor) {
-  let q = kvs.query().where('key', WhereConditions.beginsWith('item:')).limit(limit);
-  if (cursor) q = q.cursor(cursor);
-  const r = await q.getMany();
-  return { items: r.results.map((x) => x.value), nextCursor: r.nextCursor };
+export async function listItems(max = 1000) {
+  const items = []; let cursor;
+  do {
+    let q = kvs.query().where('key', WhereConditions.beginsWith('item:')).limit(100);
+    if (cursor) q = q.cursor(cursor);
+    const r = await q.getMany();
+    items.push(...r.results.map((x) => x.value));
+    cursor = r.nextCursor;
+  } while (cursor && items.length < max);
+  return { items };
 }
 
 // ---- released content (a reviewer said "this is fine"), scoped to one piece of content ----
 export const isReleased = async (ref, hash) => !!(await kvs.get(`allow:${ref}:${hash}`));
 export const markReleased = (ref, hash, by) => kvs.set(`allow:${ref}:${hash}`, { by, ts: Date.now() });
 
-// ---- large bodies (original / cleaned ADF) live beside the item, within the KVS value limit ----
-const BLOB_MAX = 110000; // characters; KVS values are capped at 240 KiB
-export async function putBlob(id, name, json) {
-  if (json.length > BLOB_MAX) return false;
-  await kvs.set(`blob:${id}:${name}`, json);
+// ---- large bodies (original / cleaned ADF), split into parts under the KVS value limit (bytes, not characters) ----
+const PART_BYTES = 180000;
+function splitBytes(str) {
+  const parts = []; let cur = ''; let bytes = 0;
+  for (const ch of str) {
+    const b = Buffer.byteLength(ch);
+    if (bytes + b > PART_BYTES) { parts.push(cur); cur = ''; bytes = 0; }
+    cur += ch; bytes += b;
+  }
+  parts.push(cur);
+  return parts;
+}
+/** Store a body. once=true makes it write-once: the first copy (the real original) can never be replaced. */
+export async function putBlob(id, name, json, { once = false } = {}) {
+  const parts = splitBytes(json);
+  if (parts.length > 8) return false; // over ~1.4 MB: not kept, and Defang will not overwrite the content
+  try {
+    await kvs.set(`blob:${id}:${name}`, { parts: parts.length }, once ? { keyPolicy: 'FAIL_IF_EXISTS' } : undefined);
+  } catch (e) {
+    if (once) return true; // already stored: keep the first copy
+    return false;
+  }
+  try { for (let i = 0; i < parts.length; i++) await kvs.set(`blobp:${id}:${name}:${i}`, parts[i]); }
+  catch { await kvs.delete(`blob:${id}:${name}`).catch(() => {}); return false; }
   return true;
 }
-export const getBlob = (id, name) => kvs.get(`blob:${id}:${name}`);
+export async function getBlob(id, name) {
+  const meta = await kvs.get(`blob:${id}:${name}`);
+  if (!meta?.parts) return null;
+  const parts = [];
+  for (let i = 0; i < meta.parts; i++) parts.push(await kvs.get(`blobp:${id}:${name}:${i}`));
+  return parts.some((p) => typeof p !== 'string') ? null : parts.join('');
+}
 
 // ---- approvals for outbound actions ----
 // An approval is bound to one exact action (its hash) and can be used once.
@@ -87,6 +121,8 @@ export async function decideApproval(id, status, by, note) {
 export async function useApproval(id, hash) {
   const cur = await getApproval(id);
   if (!cur || cur.status !== 'approved' || cur.used || cur.hash !== hash) return null;
+  // Atomic: only the first caller can claim an approval, even if two replies race.
+  try { await kvs.set(`used:${id}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' }); } catch { return null; }
   const next = { ...cur, used: true, usedAt: Date.now() };
   await kvs.set(`approval:${id}`, next);
   return next;

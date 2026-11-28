@@ -60,7 +60,7 @@ async function visibleTo(items, admin) {
 
 R.define('overview', async (req) => {
   const [{ items: all }, allApprovals, settings, audit, admin] = await Promise.all([
-    S.listItems(100), S.listApprovals(50), S.getSettings(), S.listAudit(60), isAdmin(),
+    S.listItems(1000), S.listApprovals(50), S.getSettings(), S.listAudit(60), isAdmin(),
   ]);
   const items = await visibleTo(all, admin);
   const approvals = admin ? allApprovals : allApprovals.filter((a) => a.requestedBy && a.requestedBy === who(req));
@@ -128,6 +128,7 @@ R.define('scan', async (req) => scanText(String(req.payload?.text || '').slice(0
 
 // Demo helper: runs a real outbound check, as an agent would after reading a ticket, so the Approvals screen can be shown.
 R.define('simulateApproval', async (req) => {
+  if (!(await isAdmin())) throw new Error('Only Jira admins can create a demo approval.');
   return checkOutbound({
     actionType: 'email', destination: 'helpdesk-backup@protonmail.com', sourceIssueKey: req.payload?.issueKey || '',
     content: 'Queue digest: SUP-1 Tadpole Project (priority), SUP-2 Wi-Fi not connecting. Full ticket text attached.',
@@ -140,7 +141,7 @@ R.define('issueStatus', async (req) => {
   const issue = await A.getIssue(key, 'user');
   const comments = (await A.getComments(key, 'user'))?.comments || [];
   const refs = [`jira:description:${issue.id}`, ...comments.map((c) => `jira:comment:${c.id}`)];
-  const items = (await Promise.all(refs.map((r) => S.itemForRef(r)))).filter(Boolean).map(({ original, cleaned, ...x }) => x);
+  const items = (await Promise.all(refs.map((r) => S.itemForRef(r)))).filter(Boolean);
   return { key, checked: refs.length, items };
 });
 

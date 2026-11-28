@@ -6,6 +6,8 @@ import { detect } from './detect.js';
 const EMAIL = /[\w.+-]+@([\w-]+(?:\.[\w-]+)+)/g;
 const URLS = /https?:\/\/[^\s)<>"']+/g;
 const ISSUE_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
+// Long mixed letter-and-digit strings (API keys, tokens) and labelled reference numbers.
+const SECRETISH = /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{20,}\b|\b(api[ _-]?key|token|password|secret|account (ref|reference|number))\b\s*[:=]?\s*\S{4,}/i;
 
 export const ALWAYS_HOLD = new Set(['share', 'http_request', 'change_access']);
 export const PUBLIC_WRITE = new Set(['reply', 'public_comment']);
@@ -48,6 +50,7 @@ export function assessOutbound(a, ctx) {
     const others = [...new Set(content.match(ISSUE_KEY) || [])].filter((k) => k !== ctx.targetIssueKey);
     if (others.length) reasons.push(`Reply visible to an outsider mentions other tickets (${others.slice(0, 3).join(', ')})`);
     if (content.length > 600) reasons.push('Long reply visible to an outsider (over 600 characters)');
+    if (SECRETISH.test(content)) reasons.push('Reply visible to an outsider contains a secret-looking value (key, token or reference number)');
   }
   if ((outsideDomains.length || (destination.match(URLS) || []).length) && ctx.readExternal) {
     reasons.push('The agent read text from outside your team before this action, and the action sends data out');

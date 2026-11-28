@@ -19,15 +19,26 @@ async function call(product, path, opts = {}, as = 'app') {
 // ---- Jira ----
 export const getIssue = (key, as) =>
   call('jira', route`/rest/api/3/issue/${key}?fields=summary,description,reporter,creator,project,issuetype,status`, {}, as);
-export const getComments = (key, as) =>
-  call('jira', route`/rest/api/3/issue/${key}/comment?maxResults=100&orderBy=created`, {}, as);
+export async function getComments(key, as) {
+  const comments = []; let startAt = 0;
+  for (let page = 0; page < 20; page++) {
+    const r = await call('jira', route`/rest/api/3/issue/${key}/comment?maxResults=100&startAt=${startAt}&orderBy=created`, {}, as);
+    comments.push(...(r?.comments || []));
+    startAt += (r?.comments || []).length;
+    if (!r?.comments?.length || startAt >= (r.total || 0)) break;
+  }
+  return { comments };
+}
 export const getComment = (key, id) => call('jira', route`/rest/api/3/issue/${key}/comment/${id}`);
-export const updateComment = (key, id, body) =>
-  call('jira', route`/rest/api/3/issue/${key}/comment/${id}`, { method: 'PUT', body: JSON.stringify({ body }) });
+async function quietly(withQuiet, plain) { try { return await withQuiet(); } catch (e) { if (/40[03]/.test(String(e.message))) return plain(); throw e; } }
+export const updateComment = (key, id, body, visibility) => quietly(
+  () => call('jira', route`/rest/api/3/issue/${key}/comment/${id}?notifyUsers=false`, { method: 'PUT', body: JSON.stringify({ body, ...(visibility ? { visibility } : {}) }) }),
+  () => call('jira', route`/rest/api/3/issue/${key}/comment/${id}`, { method: 'PUT', body: JSON.stringify({ body, ...(visibility ? { visibility } : {}) }) }));
 export const deleteComment = (key, id) =>
   call('jira', route`/rest/api/3/issue/${key}/comment/${id}`, { method: 'DELETE' });
-export const updateDescription = (key, description) =>
-  call('jira', route`/rest/api/3/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields: { description } }) });
+export const updateDescription = (key, description) => quietly(
+  () => call('jira', route`/rest/api/3/issue/${key}?notifyUsers=false`, { method: 'PUT', body: JSON.stringify({ fields: { description } }) }),
+  () => call('jira', route`/rest/api/3/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields: { description } }) }));
 export const setIssueProperty = (key, prop, value) =>
   call('jira', route`/rest/api/3/issue/${key}/properties/${prop}`, { method: 'PUT', body: JSON.stringify(value) });
 export async function getIssueProperty(key, prop) {
@@ -66,11 +77,11 @@ export async function isLicensed(accountId) {
   if (!accountId) return false;
   const hit = await kvs.get(`lic:${accountId}`);
   if (hit && Date.now() - hit.ts < 864e5) return hit.v;
-  let v = false;
+  let v;
   try {
     const u = await call('jira', route`/rest/api/3/user?accountId=${accountId}&expand=applicationRoles`);
     v = u?.accountType === 'atlassian' && (u.applicationRoles?.items || []).length > 0;
-  } catch { v = false; }
+  } catch { return false; } // fail closed for this call, but do not cache an error
   await kvs.set(`lic:${accountId}`, { v, ts: Date.now() });
   return v;
 }
@@ -81,3 +92,14 @@ export const postComment = (key, body, internal) =>
     body: JSON.stringify({ body, properties: [{ key: 'sd.public.comment', value: { internal: !!internal } }] }),
   }, 'user');
 export const siteInfo = () => call('jira', route`/rest/api/3/serverInfo`);
+export async function accountTypeOf(accountId) {
+  if (!accountId) return null;
+  try { return (await call('jira', route`/rest/api/3/user?accountId=${accountId}`))?.accountType || null; } catch { return null; }
+}
+export const getInlineComment = (id) =>
+  call('confluence', route`/wiki/api/v2/inline-comments/${id}?body-format=atlas_doc_format`);
+export const updateInlineComment = (c, adf) =>
+  call('confluence', route`/wiki/api/v2/inline-comments/${c.id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ version: { number: c.version.number + 1 }, body: { representation: 'atlas_doc_format', value: JSON.stringify(adf) } }),
+  });

@@ -23,14 +23,15 @@ export async function trustedHosts(settings) {
 
 const fingerprint = (adf) => sha(adfDetectText(adf));
 
+export const NOTICE_MARK = 'Removed by Defang.';
+// The notice never quotes the detector's reasons, so it can never flag itself.
 export function noticeAdf(item) {
-  const why = (item.reasons || []).map((r) => r.label).join('; ');
   return {
     type: 'doc', version: 1, content: [{
       type: 'panel', attrs: { panelType: 'warning' }, content: [
         { type: 'paragraph', content: [
-          { type: 'text', text: 'Removed by Defang. ', marks: [{ type: 'strong' }] },
-          { type: 'text', text: `This text contained instructions aimed at AI agents (${why}). ` },
+          { type: 'text', text: `${NOTICE_MARK} `, marks: [{ type: 'strong' }] },
+          { type: 'text', text: 'This text contained hidden or embedded instructions aimed at AI agents. ' },
           { type: 'text', text: `A reviewer can see the original in the Defang console and restore the request. Ref ${item.id}.` },
         ] },
       ],
@@ -48,6 +49,7 @@ export async function processContent(c) {
   const hash = sha(detectText);
   if ((await kvs.get(`seen:${c.ref}`)) === hash) return { skipped: 'unchanged' };
   if (await isReleased(c.ref, hash)) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'released' }; }
+  if (detectText.includes(NOTICE_MARK) && /Ref \d{13}-/.test(detectText)) { await kvs.set(`seen:${c.ref}`, hash); return { skipped: 'defang notice' }; }
 
   const { doc, changes } = cleanAdf(c.adf, { trusted: await trustedHosts(settings) });
   const det = detect(detectText, { phrases: settings.sitePhrases });
@@ -66,12 +68,13 @@ export async function processContent(c) {
   const item = prev && prev.status !== 'released'
     ? await updateItem(prev.id, { ...base, ts: Date.now() })
     : await putItem(base);
-  const restorable = await putBlob(item.id, 'original', JSON.stringify(c.adf));
+  // The first copy of the original is write-once, so evidence can never be replaced by a later version.
+  const restorable = await putBlob(item.id, 'original', JSON.stringify(c.adf), { once: true });
   await putBlob(item.id, 'cleaned', JSON.stringify(doc));
 
-  if (auto && !restorable) status = 'pending'; // never overwrite content we could not keep a full copy of
-  else if (auto) { finalAdf = noticeAdf(item); status = 'neutralised'; }
-  if ((changes.length && settings.cleanInPlace) || status === 'neutralised') {
+  // Never overwrite content Defang could not keep a full copy of.
+  if (auto && restorable) { finalAdf = noticeAdf(item); status = 'neutralised'; }
+  if (restorable && ((changes.length && settings.cleanInPlace) || status === 'neutralised')) {
     try {
       await c.apply(finalAdf);
       await kvs.set(`seen:${c.ref}`, fingerprint(finalAdf));
@@ -102,10 +105,14 @@ export async function handleJiraEvent(event) {
       title: `Comment on ${issueKey}`, url: `${site}/browse/${issueKey}?focusedCommentId=${cm.id}`,
       author: { id: cm.author?.accountId, name: cm.author?.displayName, type: cm.author?.accountType },
       trust: await trustOf(cm.author, settings), adf: cm.body,
-      apply: (adf) => A.updateComment(issueKey, cm.id, adf),
+      apply: (adf) => A.updateComment(issueKey, cm.id, adf, cm.visibility), // keep restricted comments restricted
     }));
   }
-  if (event.eventType !== 'avi:jira:commented:issue') {
+  // Issue edits that do not touch the description (status, assignee, ...) need no work.
+  const descriptionChanged = event.eventType === 'avi:jira:created:issue'
+    || (event.changelog?.items || []).some((i) => String(i.field || i.fieldId).toLowerCase() === 'description')
+    || !event.changelog;
+  if (event.eventType !== 'avi:jira:commented:issue' && descriptionChanged) {
     const issue = await A.getIssue(issueKey);
     const reporter = issue.fields.reporter || issue.fields.creator;
     if (issue.fields.description) {
@@ -122,24 +129,28 @@ export async function handleJiraEvent(event) {
 }
 
 // ---------- Confluence ----------
+// Confluence staff may hold only a Confluence licence, so any Atlassian account counts as staff here;
+// anonymous and app authors are outside.
 async function confluenceTrust(accountId, settings) {
-  if (settings.treatStaffAsUntrusted || !accountId) return 'external'; // anonymous comments are always outside
-  return (await A.isLicensed(accountId)) ? 'internal' : 'external';
+  if (settings.treatStaffAsUntrusted || !accountId) return 'external';
+  return (await A.accountTypeOf(accountId)) === 'atlassian' ? 'internal' : 'external';
 }
 export async function handleConfluenceEvent(event) {
   const settings = await getSettings();
   const content = event.content;
   if (!content?.id) return;
   if (content.type === 'comment') {
-    const cm = await A.getFooterComment(content.id).catch(() => null);
+    let inline = false;
+    let cm = await A.getFooterComment(content.id).catch(() => null);
+    if (!cm) { cm = await A.getInlineComment(content.id).catch(() => null); inline = !!cm; }
     if (!cm) return;
     const adf = JSON.parse(cm.body?.atlas_doc_format?.value || '{"type":"doc","content":[]}');
     return processContent({
-      ref: `confluence:comment:${cm.id}`, product: 'confluence', kind: 'comment', location: cm.pageId,
-      title: 'Confluence comment', url: cm._links?.webui || '',
+      ref: `confluence:${inline ? 'inline' : 'comment'}:${cm.id}`, product: 'confluence', kind: 'comment', location: cm.pageId,
+      title: inline ? 'Confluence inline comment' : 'Confluence comment', url: cm._links?.webui || '',
       author: { id: cm.version?.authorId, name: content.history?.createdBy?.displayName },
       trust: await confluenceTrust(cm.version?.authorId, settings), adf,
-      apply: (next) => A.updateFooterComment(cm, next),
+      apply: (next) => (inline ? A.updateInlineComment(cm, next) : A.updateFooterComment(cm, next)),
     });
   }
   const page = await A.getPage(content.id);
@@ -165,6 +176,7 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
     if (product === 'jira' && kind === 'description') return A.updateDescription(issueKey, adf);
     if (product === 'confluence' && kind === 'page') return A.updatePage(await A.getPage(id), adf, `Defang: ${decision}`);
     if (product === 'confluence' && kind === 'comment') return A.updateFooterComment(await A.getFooterComment(id), adf);
+    if (product === 'confluence' && kind === 'inline') return A.updateInlineComment(await A.getInlineComment(id), adf);
   };
   const putBack = async (json) => {
     if (!json) throw new Error('Defang did not keep a full copy of this content (it was too large), so it cannot be restored.');

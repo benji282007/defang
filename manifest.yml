@@ -15,6 +15,7 @@ modules:
         - avi:confluence:created:page
         - avi:confluence:updated:page
         - avi:confluence:created:comment
+        - avi:confluence:updated:comment
 
   jira:globalPage:
     - key: defang-console
