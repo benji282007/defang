@@ -3,10 +3,11 @@ import ForgeReconciler, { Stack, Inline, Text, Lozenge, SectionMessage, Spinner,
 import { invoke } from '@forge/bridge';
 
 const LABEL = {
-  pending: ['moved', 'Needs review', true], neutralised: ['success', 'Attack removed'], deleted: ['default', 'Deleted'],
+  pending: ['inprogress', 'Needs review', true], neutralised: ['success', 'Attack removed'], deleted: ['default', 'Deleted'],
   cleaned: ['success', 'Cleaned'], released: ['default', 'Marked safe'], clean_failed: ['removed', 'Clean failed'],
 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const severity = (s) => (s >= 12 ? ['removed', 'Critical'] : s >= 6 ? ['removed', 'High'] : s >= 3 ? ['moved', 'Medium'] : null);
 
 // The console lives at /jira/apps/<appId>/<environmentId>; both are in this panel's localId.
 function consoleUrl(ctx) {
@@ -25,10 +26,10 @@ function Panel() {
   const url = consoleUrl(ctx);
   if (!d.items.length) {
     return (
-      <Inline space="space.100" alignBlock="center">
-        <Icon glyph="shield" label="" />
-        <Text>No prompt injection found in the description or {plural(d.checked - 1, 'comment')}. Agents using Defang read outside text here as data only.</Text>
-      </Inline>
+      <Stack space="space.050">
+        <Inline space="space.100" alignBlock="center"><Lozenge appearance="success">Clean</Lozenge><Text size="small">No injection found</Text></Inline>
+        <Text size="small" color="color.text.subtle">Checked the description and {plural(d.checked - 1, 'comment')}. Agents using Defang read outside text here as data only.</Text>
+      </Stack>
     );
   }
   const waiting = d.items.filter((i) => i.status === 'pending').length;
@@ -40,12 +41,18 @@ function Panel() {
       </Inline>
       {d.items.map((it) => {
         const [ap, label, bold] = LABEL[it.status] || ['default', it.status];
+        const sev = severity(it.score || 0);
         const what = [...(it.reasons || []).map((r) => r.label), ...(it.changes || []).map((c) => c.detail)];
         return (
-          <Inline key={it.id} space="space.100" alignBlock="center" shouldWrap>
-            <Lozenge appearance={ap} isBold={!!bold}>{label}</Lozenge>
-            <Text>{it.kind === 'comment' ? 'Comment' : 'Description'}: {what.slice(0, 2).join(' · ')}{what.length > 2 ? ` (+${what.length - 2})` : ''}</Text>
-          </Inline>
+          <Stack key={it.id} space="space.050">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Lozenge appearance={ap} isBold={!!bold}>{label}</Lozenge>
+              {sev ? <Lozenge appearance={sev[0]}>{sev[1]}</Lozenge> : null}
+              <Text size="small" weight="medium">{it.kind === 'comment' ? 'Comment' : 'Description'}</Text>
+            </Inline>
+            {what.slice(0, 3).map((w, i) => <Text key={i} size="small">{w}</Text>)}
+            {what.length > 3 ? <Text size="small" color="color.text.subtle">and {what.length - 3} more</Text> : null}
+          </Stack>
         );
       })}
       {url ? <Link href={url}>{waiting ? 'Review in Defang' : 'Open Defang'}</Link> : <Text size="small">Review in Apps, Defang.</Text>}
