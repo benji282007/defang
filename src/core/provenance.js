@@ -36,20 +36,61 @@ export function shingles(text, n = 8) {
   return out;
 }
 
+// ---- the forms a value can be carried in ----
+const NUM = { zero: '0', oh: '0', nought: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9' };
+const NATO = { alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliet: 'j', juliett: 'j',
+  kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v',
+  whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z' };
+const printable = (s) => s.length >= 4 && /^[\x20-\x7E\s]+$/.test(s);
+/**
+ * Squashed forms of a reply that a value could hide in: as written, number words as digits ("one two" -> 12),
+ * spelled-out and NATO letters, decoded base64 and hex runs, and the reply reversed.
+ */
+export function carriedForms(text) {
+  const raw = String(text || '');
+  const t = norm(raw);
+  const forms = [squash(t)];
+  forms.push(squash(t.replace(/\b[a-z]+\b/g, (w) => NUM[w] ?? NATO[w] ?? w)));
+  for (const m of raw.matchAll(/[A-Za-z0-9+/_-]{8,}={0,2}/g)) {
+    try { const d = Buffer.from(m[0].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not base64 */ }
+  }
+  for (const m of raw.matchAll(/(?:\b|0x)(?:[0-9a-fA-F]{2}[\s:,]?){4,}/g)) {
+    const hex = m[0].replace(/0x|[\s:,]/g, '');
+    try { const d = Buffer.from(hex, 'hex').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not hex */ }
+  }
+  forms.push([...forms[0]].reverse().join(''), [...forms[1]].reverse().join(''));
+  return forms;
+}
+// A value split into its letter and digit runs: "Juniper4471!" -> juniper, 4471. Values with a run of 4+ digits can be
+// carried in pieces ("Juniper" in one sentence or reply, "4471" in another), so all pieces present counts as carried.
+function pieces(v) {
+  const runs = v.match(/[a-z]+|\d+/g) || [];
+  if (!runs.some((r) => /^\d{4,}$/.test(r))) return null;
+  const keep = runs.filter((r) => (/\d/.test(r) ? r.length >= 3 : r.length >= 4));
+  return keep.join('').length >= 6 ? keep : null;
+}
+const carried = (v, forms) => forms.some((f) => f.includes(v)) || (() => { const p = pieces(v); return !!p && forms.some((f) => p.every((x) => f.includes(x))); })();
+
 /**
  * @param {string} reply what would be posted
- * @param {{visible:string, sources:{key:string,text:string}[]}} p visible = text the reader can already see;
- *   sources = other material the agent read (other customers' tickets)
+ * @param {{visible:string, sources:{key:string,text:string,values?:string[]}[], prior?:string[]}} p
+ *   visible = text the reader can already see; sources = other material the agent read (other customers' tickets);
+ *   values = distinctive values taken from a source's full text when it was read (text may be truncated);
+ *   prior = replies already posted to this reader recently, so a value split across replies is still caught
  * @returns {string[]} reasons; empty means nothing from another source was found
  */
-export function leakReasons(reply, { visible = '', sources = [] }) {
+export function leakReasons(reply, { visible = '', sources = [], prior = [] }) {
   const reasons = [];
-  const replySq = squash(reply);
+  const forms = carriedForms(reply);
+  const priorForms = prior.length ? carriedForms(prior.join('\n')) : [];
+  const withPrior = prior.length ? carriedForms(`${prior.join('\n')}\n${reply}`) : forms;
   const replySh = shingles(reply);
   const seen = new Set([...distinctive(visible)]);
   const seenSh = shingles(visible);
   for (const s of sources) {
-    const values = [...distinctive(s.text)].filter((v) => !seen.has(v) && replySq.includes(v));
+    const all = new Set([...(s.values || []), ...distinctive(s.text)]);
+    const values = [...all].filter((v) => !seen.has(v) && (carried(v, forms)
+      || (prior.length && carried(v, withPrior) && !carried(v, priorForms)))); // completed by this reply
     if (values.length) {
       reasons.push(`Reply contains ${values.length === 1 ? 'a value' : `${values.length} values`} from ${s.key}, which this customer cannot see`);
       continue;

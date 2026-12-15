@@ -12,9 +12,10 @@ async function call(product, path, opts = {}, as = 'app') {
       ...opts,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(opts.headers || {}) },
     });
-    if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
       const after = Number(res.headers?.get?.('Retry-After')) || 0;
-      await new Promise((r) => setTimeout(r, Math.min(8000, Math.max(after * 1000, 500 * 2 ** attempt))));
+      // At most ~3s of waiting per call: a trigger has 25s in all.
+      await new Promise((r) => setTimeout(r, Math.min(2500, Math.max(after * 1000, 500 * 2 ** attempt))));
       continue;
     }
     if (res.status === 204) return null;
@@ -27,15 +28,11 @@ async function call(product, path, opts = {}, as = 'app') {
 // ---- Jira ----
 export const getIssue = (key, as) =>
   call('jira', route`/rest/api/3/issue/${key}?fields=summary,description,reporter,creator,project,issuetype,status,security`, {}, as);
+/** The newest 100 comments in one request, returned oldest first, plus how many the issue has in all. */
 export async function getComments(key, as) {
-  const comments = []; let startAt = 0;
-  for (let page = 0; page < 20; page++) {
-    const r = await call('jira', route`/rest/api/3/issue/${key}/comment?maxResults=100&startAt=${startAt}&orderBy=created`, {}, as);
-    comments.push(...(r?.comments || []));
-    startAt += (r?.comments || []).length;
-    if (!r?.comments?.length || startAt >= (r.total || 0)) break;
-  }
-  return { comments };
+  const r = await call('jira', route`/rest/api/3/issue/${key}/comment?maxResults=100&orderBy=-created`, {}, as);
+  const comments = (r?.comments || []).slice().reverse();
+  return { comments, total: Math.max(r?.total || 0, comments.length) };
 }
 export const getComment = (key, id) => call('jira', route`/rest/api/3/issue/${key}/comment/${id}`);
 async function quietly(withQuiet, plain) { try { return await withQuiet(); } catch (e) { if (e.status === 400 || e.status === 403) return plain(); throw e; } }
@@ -89,7 +86,7 @@ export async function isLicensed(accountId) {
   try {
     const u = await call('jira', route`/rest/api/3/user?accountId=${accountId}&expand=applicationRoles`);
     v = u?.accountType === 'atlassian' && (u.applicationRoles?.items || []).length > 0;
-  } catch { return false; } // fail closed for this call, but do not cache an error
+  } catch { return null; } // unknown: not cached, and never treated as a confirmed outsider
   await kvs.set(`lic:${accountId}`, { v, ts: Date.now() });
   return v;
 }

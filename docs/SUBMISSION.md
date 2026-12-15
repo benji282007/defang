@@ -2,7 +2,11 @@
 
 ## Tagline
 
-Stops text written by outsiders from taking over the AI agents that read your Jira, service desk and Confluence.
+For service desks that let AI agents answer customers: Defang stops one customer's ticket from making the agent leak another customer's data.
+
+## Prize categories
+
+Software (grand prize), plus the Rovo agent bonus (Defang Guard) and the Atlassian MCP bonus (`rovo:mcp`, the same tools for Claude, Cursor and other MCP clients).
 
 ## Inspiration
 

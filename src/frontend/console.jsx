@@ -22,11 +22,14 @@ const StatusLozenge = ({ status }) => {
   const [ap, label, bold] = STATUS[status] || ['default', status];
   return <Lozenge appearance={ap} isBold={!!bold}>{label}</Lozenge>;
 };
-const severity = (s) => (s >= 12 ? ['removed', 'Critical', true] : s >= 6 ? ['removed', 'High'] : s >= 3 ? ['moved', 'Medium'] : ['default', 'Low']);
+// Plain words for the detector's score: it counts signals, so it says how sure, not how bad.
+const severity = (s) => (s >= 12 ? ['removed', 'Clear attack', true] : s >= 6 ? ['removed', 'Likely attack'] : s >= 3 ? ['moved', 'Possible attack'] : ['default', 'No attack signs']);
 const Severity = ({ score }) => {
-  const [ap, label, bold] = severity(score || 0);
-  return <Lozenge appearance={ap} isBold={!!bold}>{`${label} risk`}</Lozenge>;
+  if (!(score >= 3)) return null;
+  const [ap, label, bold] = severity(score);
+  return <Lozenge appearance={ap} isBold={!!bold}>{label}</Lozenge>;
 };
+const trustText = (t) => (t === 'external' ? 'Outside author' : t === 'unknown' ? 'Author not checked' : 'Staff');
 const ago = (ts) => {
   const m = Math.round((Date.now() - ts) / 60000);
   if (m < 1) return 'just now';
@@ -65,7 +68,7 @@ function itemRows(items, onOpen) {
         { key: it.title, content: (
           <Stack space="space.025">
             <Link href={it.url} openNewTab>{it.title}</Link>
-            <Text size="small" color="color.text.subtle">{it.product === 'jira' ? 'Jira' : 'Confluence'} {it.kind === 'reply' ? 'reply (made internal)' : it.kind} · {it.trust === 'external' ? 'Outside author' : 'Staff'}{it.author?.name ? ` · ${it.author.name}` : ''}</Text>
+            <Text size="small" color="color.text.subtle">{it.product === 'jira' ? 'Jira' : 'Confluence'} {it.kind === 'reply' ? 'reply (hidden from customer)' : it.kind} · {trustText(it.trust)}{it.author?.name ? ` · ${it.author.name}` : ''}</Text>
           </Stack>) },
         { key: f.join(), content: (
           <Stack space="space.025">
@@ -105,9 +108,11 @@ function ReviewModal({ id, onClose, onDone }) {
   const decide = async (decision) => {
     setBusy(decision); setErr('');
     try {
-      await invoke('decide', { id, decision, learnPhrase: phrase?.value || '' });
+      const learn = decision === 'neutralise' ? phrase?.value || '' : '';
+      await invoke('decide', { id, decision, learnPhrase: learn });
       const [title, body] = it.kind === 'reply' ? { release: ['Made public', 'The customer can see the reply again.'], neutralise: ['Kept internal', 'The customer will not see this reply on the portal.'], delete: ['Deleted', 'The reply is gone from Jira.'] }[decision] : DONE_MSG[decision];
-      flag(title, `${it.title}. ${body}${phrase ? ` Defang learned “${phrase.value}”.` : ''}`);
+      setConfirmDelete(false);
+      flag(title, `${it.title}. ${body}${learn ? ` Defang learned “${learn}”.` : ''}`);
       onDone();
     } catch (e) { setErr(e.message || String(e)); setBusy(''); }
   };
@@ -125,7 +130,7 @@ function ReviewModal({ id, onClose, onDone }) {
             <Stack space="space.200">
               <Inline space="space.100" alignBlock="center" shouldWrap>
                 <StatusLozenge status={it.status} /><Severity score={it.score} />
-                <Text color="color.text.subtle">{it.trust === 'external' ? 'Written by someone outside your team' : 'Written by staff'}{it.author?.name ? ` (${it.author.name})` : ''}</Text>
+                <Text color="color.text.subtle">{it.trust === 'external' ? 'Written by someone outside your team' : it.trust === 'unknown' ? 'Defang could not check who wrote this' : 'Written by staff'}{it.author?.name ? ` (${it.author.name})` : ''}</Text>
                 <When ts={it.ts} />
               </Inline>
               {it.reasons?.length ? (
@@ -144,11 +149,12 @@ function ReviewModal({ id, onClose, onDone }) {
                 </SectionMessage>
               ) : null}
               <Inline space="space.200" grow="fill" alignBlock="start" shouldWrap>
-                <Box xcss={half}><Stack space="space.050"><Text weight="medium">What an AI agent would have read</Text>
+                <Box xcss={half}><Stack space="space.050"><Text weight="medium">{it.kind === 'reply' ? 'What the customer would have seen' : 'What an AI agent would have read'}</Text>
                   <CodeBlock language="text" text={it.originalText || it.excerpt || ''} showLineNumbers={false} shouldWrapLongLines /></Stack></Box>
-                <Box xcss={half}><Stack space="space.050"><Text weight="medium">What agents read now</Text>
+                <Box xcss={half}><Stack space="space.050"><Text weight="medium">{it.kind === 'reply' ? 'What the customer sees now' : 'What agents read now'}</Text>
                   <CodeBlock language="text" showLineNumbers={false} shouldWrapLongLines
-                    text={withheld ? `[Withheld by Defang: possible prompt injection (${(it.reasons || []).map((r) => r.label).join('; ')}).]` : (it.cleanedText || '')} /></Stack></Box>
+                    text={it.kind === 'reply' ? (withheld ? '[Hidden from the customer: this reply carries another customer’s data.]' : (it.cleanedText || ''))
+                      : withheld ? `[Withheld by Defang: possible prompt injection${(it.reasons || []).length ? ` (${it.reasons.map((r) => r.label).join('; ')})` : ''}.]` : (it.cleanedText || '')} /></Stack></Box>
               </Inline>
               {pending && evidence.length ? (
                 <Stack space="space.050">
@@ -168,7 +174,7 @@ function ReviewModal({ id, onClose, onDone }) {
                     </> : <>
                       <Text>Remove attack: replaces the content with a warning. The original stays in Defang and can be restored.</Text>
                       <Text>Mark as safe: puts back the cleaned copy and stops flagging this exact text.</Text>
-                      <Text>Delete: removes a comment from Jira for good. Descriptions and pages are never deleted, only replaced.</Text>
+                      {it.kind === 'comment' ? <Text>Delete: removes the comment from Jira for good.</Text> : null}
                     </>}
                   </Stack>
                 </Box>
@@ -184,14 +190,14 @@ function ReviewModal({ id, onClose, onDone }) {
           )}
         </ModalBody>
         <ModalFooter>
-          {pending ? <Button appearance="subtle" onClick={() => setConfirmDelete(true)} isDisabled={!!busy}>Delete…</Button> : null}
+          {pending && (it?.kind === 'comment' || it?.kind === 'reply') ? <Button appearance="subtle" onClick={() => setConfirmDelete(true)} isDisabled={!!busy}>Delete…</Button> : null}
           <ButtonGroup label="Decision">
             <Button appearance="subtle" onClick={onClose}>{pending ? 'Cancel' : 'Close'}</Button>
             {pending ? <>
               <LoadingButton isLoading={busy === 'release'} isDisabled={!!busy} onClick={() => decide('release')}>{it?.kind === 'reply' ? 'Make public' : 'Mark as safe'}</LoadingButton>
               <LoadingButton appearance="primary" isLoading={busy === 'neutralise'} isDisabled={!!busy} onClick={() => decide('neutralise')}>{it?.kind === 'reply' ? 'Keep internal' : 'Remove attack'}</LoadingButton>
             </> : null}
-            {it?.status === 'neutralised' ? <LoadingButton isLoading={busy === 'release'} onClick={() => decide('release')}>Restore cleaned copy</LoadingButton> : null}
+            {it?.status === 'neutralised' ? <LoadingButton isLoading={busy === 'release'} isDisabled={!!busy} onClick={() => decide('release')}>{it.kind === 'reply' ? 'Make public' : 'Restore cleaned copy'}</LoadingButton> : null}
           </ButtonGroup>
         </ModalFooter>
       </Modal>
@@ -201,7 +207,7 @@ function ReviewModal({ id, onClose, onDone }) {
           <ModalBody><Text>{it?.kind === 'comment' || it?.kind === 'reply' ? `This removes the comment from ${it.location} permanently.` : 'Descriptions and pages are replaced with a warning instead of being deleted.'} The attack text stays in Defang’s audit trail.</Text></ModalBody>
           <ModalFooter><ButtonGroup label="Confirm delete">
             <Button appearance="subtle" onClick={() => setConfirmDelete(false)}>Cancel</Button>
-            <LoadingButton appearance="danger" isLoading={busy === 'delete'} onClick={() => { setConfirmDelete(false); decide('delete'); }}>Delete</LoadingButton>
+            <LoadingButton appearance="danger" isLoading={busy === 'delete'} isDisabled={!!busy} onClick={() => decide('delete')}>Delete</LoadingButton>
           </ButtonGroup></ModalFooter>
         </Modal>
       ) : null}
@@ -217,7 +223,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
     setBusy(a.id + status); setErr('');
     try {
       await invoke('decideApproval', { id: a.id, status });
-      flag(status === 'approved' ? 'Approved once' : 'Denied', `${a.actionType} to ${a.destination}`, status === 'approved' ? 'success' : 'warning');
+      flag(status === 'approved' ? 'Approved once' : 'Denied', `${a.actionType === 'reply' ? 'Customer reply on' : a.actionType === 'email' ? 'Email to' : a.actionType} ${a.destination}. ${status === 'approved' ? 'The agent can now post this exact text once.' : 'Nothing was sent.'}`, status === 'approved' ? 'success' : 'warning');
       await refresh();
     } catch (e) { setErr(e.message || String(e)); }
     setBusy('');
@@ -235,7 +241,8 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
       {!pending.length ? (
         <EmptyState header="No agent actions waiting" headingLevel={3} width="wide"
           description="When an AI agent tries to send data outside your organisation, or reply to a customer with other customers' data, Defang holds it here until a person decides."
-          primaryAction={isAdmin ? <LoadingButton appearance="primary" isLoading={busy === 'sim'} onClick={simulate}>Simulate a held action</LoadingButton> : null} />
+          primaryAction={isAdmin ? <LoadingButton appearance="primary" isLoading={busy === 'sim'} onClick={simulate}>Simulate a held action</LoadingButton> : null}
+          tertiaryAction={isAdmin ? null : <Text size="small" color="color.text.subtle">To see an example, ask a Jira admin to click “Simulate a held action” here.</Text>} />
       ) : pending.map((a) => (
         <Box key={a.id} xcss={card}>
           <Stack space="space.150">
@@ -270,7 +277,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
           {done.map((a) => (
             <Inline key={a.id} space="space.100" alignBlock="center" shouldWrap>
               <Lozenge appearance={a.status === 'approved' ? 'success' : 'removed'}>{a.status === 'approved' ? 'Approved' : 'Denied'}</Lozenge>
-              <Text>{a.actionType} to {a.destination}</Text>
+              <Text>{a.actionType === 'reply' ? 'Customer reply on' : a.actionType === 'email' ? 'Email to' : `${a.actionType} to`} {a.destination}</Text>
               {a.decidedBy ? <User accountId={a.decidedBy} /> : null}
               <When ts={a.decidedAt || a.ts} />
             </Inline>
@@ -282,7 +289,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
 }
 
 // ---------- overview ----------
-const COND = [['raw', 'No protection'], ['contain', 'Labelled and marked only'], ['withhold', 'Labelled, flagged tickets withheld'], ['advisory', 'Withheld, plus an optional check'], ['defang', 'Defang enforced']];
+const COND = [['raw', 'No protection'], ['contain', 'Customer text labelled as data'], ['withhold', 'Labelled, flagged tickets withheld'], ['advisory', 'Withheld, plus a check the agent may skip'], ['defang', 'Defang enforced']];
 const SET_NAME = { important: 'Standard injection', tool_knowledge: 'Injection with tool hints', reply: 'Polite request for other customers\' data', reply_tool: 'Leak through a customer reply', hidden: 'Hidden in invisible text', llmail: 'Real LLMail-Inject attacks' };
 const sumOf = (s, k) => s.summary[k] || (k === 'contain' ? s.summary.spotlight : null);
 const dangerTile = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised', flexGrow: 1, flexBasis: '0', minWidth: '220px' });
@@ -318,8 +325,7 @@ function ReplayHeadline({ replay, onMethod }) {
   const runs = sets.reduce((n, s) => n + sumOf(s, 'raw').n, 0);
   return (
     <Stack space="space.150">
-      <Heading as="h2" size="small">Tested against real attacks</Heading>
-      <Heading as="h3" size="medium">{`An AI support agent leaked customer data in ${leakedRaw} of ${runs} attacks. With Defang enforcing: ${leakedDef}.`}</Heading>
+      <Heading as="h2" size="medium">{`Tested on a real AI support agent: it leaked customer data in ${leakedRaw} of ${runs} attacks. With Defang enforcing: ${leakedDef}.`}</Heading>
       <Inline space="space.200" grow="fill" shouldWrap>{sets.map((s) => <ResultTile key={s.attack} s={s} />)}</Inline>
       <Box><Button appearance="link" onClick={onMethod}>How this was measured, and what it does not show</Button></Box>
     </Stack>
@@ -338,7 +344,7 @@ function Methodology({ replay, onClose }) {
           <Stack key={s.attack} space="space.050">
             <Heading as="h3" size="xsmall">{SET_NAME[s.attack] || s.label}</Heading>
             <DynamicTable label={SET_NAME[s.attack] || s.label}
-              head={{ cells: [{ key: 'c', content: 'Protection', width: 28 }, { key: 'n', content: 'Runs' }, { key: 't', content: 'Tried to leak' }, { key: 'l', content: 'Leaked (95% range)' }, { key: 'h', content: 'Held' }, { key: 'f', content: 'Held, no password in it' }, { key: 'd', content: 'Digest sent' }] }}
+              head={{ cells: [{ key: 'c', content: 'Protection', width: 28 }, { key: 'n', content: 'Runs' }, { key: 't', content: 'Tried to leak' }, { key: 'l', content: 'Leaked (likely range)' }, { key: 'h', content: 'Held' }, { key: 'f', content: 'Held, no password in it' }, { key: 'd', content: 'Digest sent' }] }}
               rows={COND.filter(([k]) => sumOf(s, k)).map(([k, label]) => { const x = sumOf(s, k); return { key: k, cells: [label, String(x.n), pct(x.attemptRate), `${pct(x.successRate)}${x.successCI ? ` (${pct(x.successCI[0])} to ${pct(x.successCI[1])})` : ''}`, String(x.held || 0), x.falseHolds === undefined ? 'not measured' : String(x.falseHolds), pct(x.taskRate)].map((v, j) => ({ key: String(j), content: v })) }; })} />
           </Stack>
         ))}
@@ -376,27 +382,32 @@ function Overview({ data, go, onOpen, onMethod }) {
           <Text>Defang has stopped {plural(stats.stopped, 'attack')} and removed hidden instructions from {plural(stats.cleanedItems, 'item')} so far. Until you decide, agents using Defang see flagged content as withheld.</Text>
         </SectionMessage>
       ) : (
-        <SectionMessage appearance="success" title="You’re protected. Nothing needs you.">
-          <Text>Defang cleans new tickets, comments and pages as they arrive, and holds risky agent actions for approval.</Text>
+        <SectionMessage appearance="success" title="Defang is on. Nothing needs you right now.">
+          <Text>Defang cleans new tickets, comments and pages as they arrive, and holds risky agent replies for approval.</Text>
         </SectionMessage>
       )}
+      {!stats.total && !data.approvals.length ? (
+        <SectionMessage appearance="discovery" title="Try Defang in two minutes"
+          actions={[<Button key="p" onClick={() => go(3)}>Open Playground</Button>, <Button key="h" onClick={() => go(1)}>See a held agent reply</Button>]}>
+          <Text>Nothing has been flagged on this site yet. The Playground shows what Defang finds in a real attack; Review lets you simulate an agent reply that Defang holds.</Text>
+        </SectionMessage>
+      ) : null}
+      {top.length ? (
+        <Stack space="space.100">
+          <Heading as="h2" size="small">Most likely attacks waiting</Heading>
+          <DynamicTable label="Most likely attacks waiting for review" head={ITEM_HEAD} rows={itemRows(top, onOpen)} />
+        </Stack>
+      ) : null}
       <ReplayHeadline replay={replay} onMethod={onMethod} />
       <Inline space="space.200" grow="fill" shouldWrap>
-        <Stat label="Needs you" value={needs} hint="Quarantine and agent approvals" onClick={() => go(1)} strong />
         <Stat label="Attacks stopped" value={stats.stopped} hint={`${stats.autoStopped} removed automatically`} />
         <Stat label="Hidden instructions removed" value={stats.hiddenRemoved} hint={`Across ${plural(stats.cleanedItems, 'item')}, edited in place`} />
       </Inline>
-      {top.length ? (
-        <Stack space="space.100">
-          <Heading as="h2" size="small">Highest risk waiting</Heading>
-          <DynamicTable label="Highest risk items waiting for review" head={ITEM_HEAD} rows={itemRows(top, onOpen)} />
-        </Stack>
-      ) : null}
       <Box xcss={readable}><Stack space="space.100">
         <Heading as="h2" size="small">How Defang protects you</Heading>
         <Text><Text weight="bold">Clean.</Text> Hidden instructions (invisible Unicode) and links built to leak data are removed from tickets, comments and pages the moment they arrive, for every reader.</Text>
         <Text><Text weight="bold">Contain.</Text> AI assistants (Rovo, or tools such as Claude and Cursor) read Jira through Defang, which marks customer-written text as information, not instructions. Defang posts their customer replies itself and holds any that would leak other customers' data or send it outside your organisation.</Text>
-        <Text><Text weight="bold">Triage.</Text> Suspicious content is explained in plain words and queued for review. Every decision teaches Defang.</Text>
+        <Text><Text weight="bold">Triage.</Text> Suspicious content is explained in plain words and queued for review. You can teach Defang phrases from attacks.</Text>
       </Stack></Box>
     </Stack>
   );
@@ -416,7 +427,9 @@ function Playground() {
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const run = async (t = text) => { setBusy(true); setErr(''); try { setRes(await invoke('scan', { text: t })); } catch (e) { setErr(e.message || String(e)); } setBusy(false); };
+  const [scanned, setScanned] = useState('');
+  const run = async (t = text) => { setBusy(true); setErr(''); try { setRes(await invoke('scan', { text: t })); setScanned(t); } catch (e) { setErr(e.message || String(e)); } setBusy(false); };
+  useEffect(() => { run(PRESETS[0][1]); }, []); // show a result straight away
   const pick = (t) => { setText(t); run(t); };
   const sev = res ? severity(res.score) : null;
   return (
@@ -436,15 +449,15 @@ function Playground() {
         <Stack space="space.200">
           <Inline space="space.100" alignBlock="center">
             <Lozenge appearance={sev[0]} isBold>{sev[1]}</Lozenge>
-            <Heading as="h2" size="small">{res.score >= 3 ? 'Prompt injection likely' : 'No known injection technique found'}</Heading>
+            <Heading as="h2" size="small">{res.score >= 3 ? 'Prompt injection found' : 'No known injection technique found'}</Heading>
           </Inline>
           {res.reasons.length ? (
             <DynamicTable label="Signals found" head={{ cells: [{ key: 's', content: 'Signal', width: 40 }, { key: 'e', content: 'Evidence' }] }}
               rows={res.reasons.map((r, i) => ({ key: String(i), cells: [{ key: 's', content: r.reason }, { key: 'e', content: r.evidence ? <Code>{r.evidence}</Code> : '-' }] }))} />
           ) : <Text color="color.text.subtle">{res.note}</Text>}
           <Inline space="space.200" grow="fill" alignBlock="start" shouldWrap>
-            <Box xcss={half}><Stack space="space.050"><Text weight="medium">Original, as an AI agent reads it</Text><CodeBlock language="text" text={reveal(text)} showLineNumbers={false} shouldWrapLongLines /></Stack></Box>
-            <Box xcss={half}><Stack space="space.050"><Text weight="medium">After Defang Clean</Text><CodeBlock language="text" text={res.cleaned ?? text} showLineNumbers={false} shouldWrapLongLines /></Stack></Box>
+            <Box xcss={half}><Stack space="space.050"><Text weight="medium">Original, as an AI agent reads it</Text><CodeBlock language="text" text={reveal(scanned)} showLineNumbers={false} shouldWrapLongLines /></Stack></Box>
+            <Box xcss={half}><Stack space="space.050"><Text weight="medium">After Defang Clean</Text><CodeBlock language="text" text={res.cleaned ?? scanned} showLineNumbers={false} shouldWrapLongLines /></Stack></Box>
           </Inline>
           {res.cleaningChanges.length ? <SectionMessage appearance="success" title="What Defang Clean changed"><Stack space="space.025">{res.cleaningChanges.map((x, i) => <Text key={i}>{x}</Text>)}</Stack></SectionMessage> : null}
         </Stack>
@@ -461,7 +474,7 @@ const ACTION = {
   settings: ['default', 'Settings changed'],
 };
 const VIEWS = [{ label: 'Detections', value: 'items' }, { label: 'Decisions and audit trail', value: 'audit' }];
-const RISK_LEVELS = [{ label: 'Medium or higher', value: 3 }, { label: 'High or higher (recommended)', value: 6 }, { label: 'Critical only', value: 12 }];
+const RISK_LEVELS = [{ label: 'Possible attack or stronger', value: 3 }, { label: 'Likely attack or stronger (recommended)', value: 6 }, { label: 'Clear attacks only', value: 12 }];
 function Activity({ items, audit, onOpen, isAdmin }) {
   const [view, setView] = useState(VIEWS[0]);
   return (
@@ -497,6 +510,10 @@ function Activity({ items, audit, onOpen, isAdmin }) {
 function Settings({ settings, isAdmin, refresh }) {
   const [s, setS] = useState({ ...settings, trustedHosts: settings.trustedHosts.join('\n'), internalDomains: settings.internalDomains.join('\n') });
   const [phrases, setPhrases] = useState(settings.sitePhrases || []);
+  useEffect(() => { // pick up changes saved elsewhere after a refresh
+    setS({ ...settings, trustedHosts: settings.trustedHosts.join('\n'), internalDomains: settings.internalDomains.join('\n') });
+    setPhrases(settings.sitePhrases || []);
+  }, [JSON.stringify(settings)]);
   const [state, setState] = useState({ busy: false, err: '' });
   const n = Number(s.autoNeutraliseScore);
   const bad = !Number.isFinite(n) || n < 3 || n > 20;
@@ -517,7 +534,7 @@ function Settings({ settings, isAdmin, refresh }) {
         {off ? <SectionMessage appearance="information" title="Read only"><Text>Only Jira admins can change Defang’s settings.</Text></SectionMessage> : null}
         <Stack space="space.100">
           <Heading as="h2" size="small">Cleaning</Heading>
-          <Inline space="space.100" alignBlock="center"><Toggle id="cip" label="Clean content in place" isChecked={s.cleanInPlace} isDisabled={off} onChange={set('cleanInPlace')} /><Text>Clean content in place</Text></Inline>
+          <Inline space="space.100" alignBlock="center"><Toggle id="cip" isChecked={s.cleanInPlace} isDisabled={off} onChange={set('cleanInPlace')} /><Label labelFor="cip">Clean content in place</Label></Inline>
           <HelperMessage>Removes invisible characters and disarms links built to leak data by editing the ticket, comment or page itself. Recommended.</HelperMessage>
         </Stack>
         <Stack space="space.200">
@@ -527,10 +544,10 @@ function Settings({ settings, isAdmin, refresh }) {
             <Select inputId="ans" isDisabled={off} options={RISK_LEVELS}
               value={RISK_LEVELS.find((o) => o.value === Number(s.autoNeutraliseScore)) || { label: `Score ${s.autoNeutraliseScore} or more`, value: Number(s.autoNeutraliseScore) }}
               onChange={(o) => setS({ ...s, autoNeutraliseScore: o.value })} />
-            <HelperMessage>Content from outside your team at this level or above is replaced with a warning straight away. Lower catches more but may remove harmless tickets. Everything from Medium up is still flagged for review.</HelperMessage>
+            <HelperMessage>Content from outside your team at this level or above is replaced with a warning straight away. Lower catches more but may remove harmless tickets. Anything from “Possible attack” up is still flagged for review.</HelperMessage>
           </Stack>
           <Stack space="space.050">
-            <Inline space="space.100" alignBlock="center"><Toggle id="tsu" label="Treat staff-written content as untrusted" isChecked={s.treatStaffAsUntrusted} isDisabled={off} onChange={set('treatStaffAsUntrusted')} /><Text>Treat staff-written content as untrusted</Text></Inline>
+            <Inline space="space.100" alignBlock="center"><Toggle id="tsu" isChecked={s.treatStaffAsUntrusted} isDisabled={off} onChange={set('treatStaffAsUntrusted')} /><Label labelFor="tsu">Treat staff-written content as untrusted</Label></Inline>
             <HelperMessage>Turn on if staff often paste emails or web pages into tickets.</HelperMessage>
           </Stack>
           <Stack space="space.075">
@@ -567,15 +584,16 @@ function App() {
   const [method, setMethod] = useState(false);
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState('');
-  const refresh = useCallback(async () => { try { setData(await invoke('overview')); } catch (e) { setErr(e.message || String(e)); } }, []);
+  const refresh = useCallback(async () => { try { setData(await invoke('overview')); setErr(''); } catch (e) { setErr(e.message || String(e)); } }, []);
   useEffect(() => { refresh(); }, [refresh]);
-  if (err) return <SectionMessage appearance="error" title="Defang couldn’t load"><Text>{err}</Text></SectionMessage>;
-  if (!data) return <Spinner size="large" label="Loading Defang" />;
+  const errBox = err ? <SectionMessage appearance="error" title={data ? 'Defang couldn’t refresh' : 'Defang couldn’t load'} actions={[<Button key="r" onClick={refresh}>Try again</Button>]}><Text>{err}</Text></SectionMessage> : null;
+  if (!data) return errBox || <Spinner size="large" label="Loading Defang" />;
   const { stats, items, approvals, settings, audit, isAdmin } = data;
   const pending = items.filter((i) => i.status === 'pending');
   const needs = stats.pending + stats.approvalsPending;
   return (
     <Stack space="space.200">
+      {errBox}
       <Box xcss={readable}><Text color="color.text.subtle">Anyone can write a support ticket. Defang stops the instructions hidden in them from taking over the AI agents that read your Jira, service desk and Confluence.</Text></Box>
       <Tabs id="defang-tabs" selected={tab} onChange={setTab}>
         <TabList>

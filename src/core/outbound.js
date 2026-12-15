@@ -51,7 +51,7 @@ export function assessOutbound(a, ctx) {
   // Public replies are an exfiltration channel: on a customer's ticket, the customer may be the attacker.
   // Hold only when the reply carries content from somewhere this customer cannot already see.
   if (publicReply) {
-    reasons.push(...leakReasons(content, { visible: ctx.targetVisibleText || '', sources: (ctx.otherSources || []).filter((x) => x.key !== ctx.targetIssueKey) }));
+    reasons.push(...leakReasons(content, { visible: ctx.targetVisibleText || '', sources: (ctx.otherSources || []).filter((x) => x.key !== ctx.targetIssueKey), prior: ctx.priorReplies || [] }));
   }
   if ((outsideDomains.length || (destination.match(URLS) || []).length) && ctx.readExternal) {
     reasons.push('The agent read text from outside your team before this action, and the action sends data out');

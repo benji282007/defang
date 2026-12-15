@@ -4,6 +4,7 @@ modules:
       function: onJiraEvent
       events:
         - avi:jira:commented:issue
+        - avi:jira:updated:comment
         - avi:jira:created:issue
         - avi:jira:updated:issue
       filter:
@@ -230,5 +231,12 @@ permissions:
 
 app:
   id: ari:cloud:ecosystem::app/4bb38931-3300-420e-8adb-69555028eebc
+  rovo:
+    tag: defang
+    description: Safe reads of Jira and Confluence, and customer replies checked for leaks
+    keywords:
+      - prompt-injection
+      - safe-read
+      - reply-gate
   runtime:
     name: nodejs24.x

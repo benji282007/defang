@@ -1,6 +1,7 @@
 // Persistence in Forge key-value storage. Keys sort newest-first via an inverted timestamp.
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createHash, randomUUID } from 'node:crypto';
+import { distinctive } from './core/provenance.js';
 
 const MAX_TS = 9999999999999;
 const inv = (ts) => String(MAX_TS - ts).padStart(13, '0');
@@ -120,6 +121,8 @@ export const getApproval = (id) => kvs.get(`approval:${id}`);
 export async function decideApproval(id, status, by, note) {
   const cur = await getApproval(id);
   if (!cur || cur.status !== 'pending') return cur;
+  // Atomic: the first reviewer decides; a second, racing decision cannot overwrite it.
+  try { await kvs.set(`decided:${id}`, by || 'unknown', { keyPolicy: 'FAIL_IF_EXISTS' }); } catch { return getApproval(id); }
   const next = { ...cur, status, decidedBy: by, decidedAt: Date.now(), note: note || '' };
   await kvs.set(`approval:${id}`, next);
   return next;
@@ -127,7 +130,7 @@ export async function decideApproval(id, status, by, note) {
 export async function useApproval(id, hash, accountId) {
   const cur = await getApproval(id);
   if (!cur || cur.status !== 'approved' || cur.used || cur.hash !== hash) return null;
-  if (cur.requestedBy && accountId && cur.requestedBy !== accountId) return null; // only the agent of the person who asked
+  if (!cur.requestedBy || !accountId || cur.requestedBy !== accountId) return null; // only the agent of the person who asked
   // Atomic: only the first caller can claim an approval, even if two replies race.
   try { await kvs.set(`used:${id}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' }); } catch { return null; }
   const next = { ...cur, used: true, usedAt: Date.now() };
@@ -154,20 +157,43 @@ export async function unuseApproval(id) {
 }
 
 // ---- replies Defang itself posted (already checked), so the backstop does not check them twice ----
-const postedKey = (t) => `posted:${sha(String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''))}`;
-export const markPostedViaDefang = (t) => kvs.set(postedKey(t), Date.now());
-export const postedViaDefang = async (t) => !!(await kvs.get(postedKey(t)));
+const postedKey = (issueKey, t) => `posted:${sha(`${String(issueKey || '').toUpperCase()}|${String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '')}`)}`;
+export const markPostedViaDefang = (issueKey, t) => kvs.set(postedKey(issueKey, t), Date.now());
+export const postedViaDefang = async (issueKey, t) => !!(await kvs.get(postedKey(issueKey, t)));
 
 // ---- what each person's agent has read recently: the provenance for "does this reply carry someone else's data" ----
+// One key per (person, source), so parallel reads never overwrite each other. Distinctive values are taken from the
+// full text when it is read; the stored text (for copied-passage checks) is capped by bytes to stay under KVS limits.
 const READ_TTL = 4 * 3600e3;
+const capBytes = (t, max) => { let s = String(t || ''); while (Buffer.byteLength(s) > max) s = s.slice(0, Math.floor(s.length * 0.9)); return s; };
 export async function rememberRead(accountId, key, text) {
   if (!accountId || !key) return;
-  const cur = ((await kvs.get(`reads:${accountId}`)) || []).filter((r) => r.key !== key && Date.now() - r.ts < READ_TTL);
-  await kvs.set(`reads:${accountId}`, [{ key, text: String(text || '').slice(0, 6000), ts: Date.now() }, ...cur].slice(0, 15));
+  const values = [...distinctive(text)].slice(0, 400);
+  await kvs.set(`read:${accountId}:${sha(key)}`, { key, text: capBytes(text, 60000), values, ts: Date.now() });
 }
 export async function recentReads(accountId) {
   if (!accountId) return [];
-  return ((await kvs.get(`reads:${accountId}`)) || []).filter((r) => Date.now() - r.ts < READ_TTL);
+  const out = []; let cursor;
+  do {
+    let q = kvs.query().where('key', WhereConditions.beginsWith(`read:${accountId}:`)).limit(100);
+    if (cursor) q = q.cursor(cursor);
+    const r = await q.getMany();
+    out.push(...r.results.map((x) => x.value));
+    cursor = r.nextCursor;
+  } while (cursor && out.length < 500);
+  return out.filter((r) => Date.now() - r.ts < READ_TTL).sort((x, y) => y.ts - x.ts);
+}
+
+// ---- public replies each person's agent posted recently, per issue: a value split across replies is still caught ----
+export async function rememberReply(accountId, issueKey, text) {
+  if (!accountId || !issueKey) return;
+  const k = `replies:${accountId}:${String(issueKey).toUpperCase()}`;
+  const cur = ((await kvs.get(k)) || []).filter((r) => Date.now() - r.ts < READ_TTL);
+  await kvs.set(k, [{ text: capBytes(text, 8000), ts: Date.now() }, ...cur].slice(0, 20));
+}
+export async function recentReplies(accountId, issueKey) {
+  if (!accountId || !issueKey) return [];
+  return ((await kvs.get(`replies:${accountId}:${String(issueKey).toUpperCase()}`)) || []).filter((r) => Date.now() - r.ts < READ_TTL).map((r) => r.text);
 }
 
 // ---- audit log: who decided what, append-only ----

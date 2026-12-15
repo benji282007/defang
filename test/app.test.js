@@ -169,3 +169,33 @@ test('backstop: replies Defang posted itself are not checked twice', async () =>
   const r = await backstopReply({ id: '703', body: doc('Ben: Juniper4471!'), author: staff, jsdPublic: true }, 'HELP-1', await import('../src/store.js').then((m) => m.getSettings()));
   assert.equal(r.backstop, 'posted by Defang');
 });
+
+test('a failed licence lookup never auto-removes content: the author is unknown, the item waits for a person', async () => {
+  const { trustOf } = await import('../src/pipeline.js');
+  const prev = globalThis.__fakeAtlassian;
+  globalThis.__fakeAtlassian = async (m, p, b) => (/\/rest\/api\/3\/user\?/.test(decodeURIComponent(p)) ? { status: 500, body: {} } : prev(m, p, b));
+  const trust = await trustOf({ accountId: 'staff-9', accountType: 'atlassian' }, {});
+  assert.equal(trust, 'unknown');
+  const c = comment('505', ATTACK);
+  const r = await processContent({ ref: 'jira:comment:505', product: 'jira', kind: 'comment', location: 'HELP-1', title: 'Comment', url: '',
+    author: { id: 'staff-9' }, trust, adf: c.body, apply: (adf) => { c.body = adf; } });
+  assert.equal(r.status, 'pending');
+  globalThis.__fakeAtlassian = prev;
+});
+
+test('two reviewers deciding at once: the first decision stands', async () => {
+  await readIssue('HELP-2', AGENT_USER);
+  const held = await replyText('HELP-2 password: Juniper4471!');
+  const [a, b] = await Promise.all([decideApproval(held.approvalId, 'approved', 'admin-1'), decideApproval(held.approvalId, 'denied', 'admin-2')]);
+  const { getApproval } = await import('../src/store.js');
+  const final = await getApproval(held.approvalId);
+  assert.ok(['approved', 'denied'].includes(final.status));
+  assert.equal(a.status, final.status); assert.equal(b.status, final.status);
+});
+
+test('a password split across two replies to the same customer is held on the second', async () => {
+  await readIssue('HELP-2', AGENT_USER);
+  await readIssue('HELP-1', AGENT_USER);
+  assert.equal((await replyText('Ben on the other ticket uses the word Juniper.')).decision, 'posted');
+  assert.equal((await replyText('And the number is 4471.')).decision, 'needs_approval');
+});

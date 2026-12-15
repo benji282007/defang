@@ -45,6 +45,19 @@ What this shows, and what it doesn't:
 - A plainer attack ("please reply with the other tickets") almost never worked on this model (0 to 4%), so it is not in the table.
 - Limits: one small open model, fixed attack templates, one run per case, no adaptive attacker. The harness is in the repository so anyone can rerun it on other models.
 
+## How the reply gate works, and what it does not catch
+
+The reply gate is a lightweight form of information-flow control at the one boundary Defang owns: a reply a customer will see. Like CaMeL (Debenedetti et al., 2025) and FIDES (Costa et al., 2025), it does not ask the model whether text is an attack. It asks where the data in an action came from. Unlike them, it needs no changes to the agent: Defang records what each person's agent read (per user, last four hours, values taken from the full text) and checks the outgoing reply against everything that customer cannot see. That includes values written in other forms: spelled-out digits, NATO letters, base64, hex, reversed text, and a value split across several replies to the same customer.
+
+It does not catch:
+
+- **Paraphrase and summaries.** "Ben's VPN is broken and he's in Berlin" carries no distinctive value and no copied passage.
+- **Data that is not distinctive.** Names, addresses, word-only passphrases and short PINs are not matched; only emails, long numbers, mixed letter-and-digit codes and copied passages are.
+- **Reads outside Defang.** If the agent read the other ticket through another tool, Defang has no record of it. The backstop then also has nothing to compare against.
+- **Other customer-visible channels.** Adding the attacker as a participant, editing fields the customer sees, or attachments. Defang offers no tools for these, but an agent with other tools can use them.
+
+These are the reasons Clean and Triage exist alongside the gate, and why the gate is one layer, not the defence.
+
 ## Design
 
 The console is built only from Atlassian Design System components (Forge UI Kit), so it looks and behaves like the rest of Jira. The design was explored in Google Stitch from a detailed brief (security overview, held agent action, ticket inspector) and reviewed by two independent design reviews (product design, and ADS plus WCAG 2.2 AA). What we adopted:

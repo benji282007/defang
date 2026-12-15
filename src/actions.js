@@ -4,14 +4,15 @@ import { detect } from './core/detect.js';
 import { spotlight, AGENT_RULES } from './core/spotlight.js';
 import { assessOutbound, HOLD_NOTE } from './core/outbound.js';
 import * as A from './atlassian.js';
-import { getSettings, itemForRef, putApproval, getApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads, markPostedViaDefang } from './store.js';
+import { getSettings, itemForRef, putApproval, getApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads, markPostedViaDefang, rememberReply, recentReplies } from './store.js';
 import { trustOf, trustedHosts, confluenceTrust } from './pipeline.js';
 
 const MAX_COMMENTS = 100; // newest comments read per issue, to stay inside the action time limit
 
 const WITHHELD = new Set(['pending', 'neutralised', 'deleted']);
 
-async function safePart({ ref, source, author, trust, adf, text }, settings, trusted) {
+async function safePart({ ref, source, author, trust: given, adf, text }, settings, trusted) {
+  const trust = given === 'internal' ? 'internal' : 'external'; // an author we could not check is read as outside text
   const known = ref ? await itemForRef(ref) : null;
   const detectText = text ?? adfDetectText(adf);
   const cleaned = adf ? adfToText(cleanAdf(adf, { trusted }).doc) : cleanText(detectText, { trusted }).text;
@@ -30,23 +31,25 @@ async function safePart({ ref, source, author, trust, adf, text }, settings, tru
 async function issueParts(issueKey, settings) {
   const trusted = await trustedHosts(settings);
   const issue = await A.getIssue(issueKey, 'user');
-  const all = (await A.getComments(issueKey, 'user'))?.comments || [];
-  const comments = all.slice(-MAX_COMMENTS);
+  const got = await A.getComments(issueKey, 'user');
+  const comments = (got?.comments || []).slice(-MAX_COMMENTS);
   const reporter = issue.fields.reporter || issue.fields.creator;
   const trustCache = new Map();
-  const trustFor = async (u) => { const k = u?.accountId || ''; if (!trustCache.has(k)) trustCache.set(k, await trustOf(u, settings)); return trustCache.get(k); };
+  const trustFor = (u) => { const k = u?.accountId || ''; if (!trustCache.has(k)) trustCache.set(k, trustOf(u, settings)); return trustCache.get(k); }; // promise cached: parallel parts share one lookup
   const rTrust = await trustFor(reporter);
   const parts = [await safePart({ source: `${issueKey} summary`, author: reporter?.displayName, trust: rTrust, text: issue.fields.summary || '' }, settings, trusted)];
   if (issue.fields.description) parts.push(await safePart({ ref: `jira:description:${issue.id}`, source: `${issueKey} description`,
     author: reporter?.displayName, trust: rTrust, adf: issue.fields.description }, settings, trusted));
-  for (const c of comments) parts.push(await safePart({ ref: `jira:comment:${c.id}`, source: `${issueKey} comment ${c.id} (${c.created})`,
-    author: c.author?.displayName, trust: await trustFor(c.author), adf: c.body }, settings, trusted));
+  for (let i = 0; i < comments.length; i += 10) { // in parallel batches, to stay inside the action time limit
+    parts.push(...(await Promise.all(comments.slice(i, i + 10).map(async (c) => safePart({ ref: `jira:comment:${c.id}`, source: `${issueKey} comment ${c.id} (${c.created})`,
+      author: c.author?.displayName, trust: await trustFor(c.author), adf: c.body }, settings, trusted)))));
+  }
   // Plain text, for provenance: what the customer can see (summary, description, public comments) and everything.
   const plain = (adf) => (adf ? adfToText(adf) : '');
   const visibleText = [issue.fields.summary || '', plain(issue.fields.description),
     ...comments.filter((c) => c.jsdPublic !== false && !c.visibility).map((c) => plain(c.body))].join('\n');
   const allText = [issue.fields.summary || '', plain(issue.fields.description), ...comments.map((c) => plain(c.body))].join('\n');
-  return { issue, parts, visibleText, allText, skipped: all.length - comments.length,
+  return { issue, parts, visibleText, allText, skipped: Math.max(0, (got?.total || 0) - comments.length),
     hasExternal: parts.some((p) => p.external), quarantined: parts.some((p) => p.flagged) };
 }
 
@@ -141,12 +144,12 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
     const reasons = assessOutbound(action, {
       internalDomains: settings.internalDomains, trusted: await trustedHosts(settings), sitePhrases: settings.sitePhrases,
       readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
-      targetVisibleText: src.visibleText, otherSources: reads,
+      targetVisibleText: src.visibleText, otherSources: reads, priorReplies: isPublic ? await recentReplies(accountId, key) : [],
     });
     if (reasons.length) return hold(action, reasons, accountId, { sourceIssueKey: key });
   }
   const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
-  try { await A.postComment(key, adf, !isPublic); await markPostedViaDefang(body); }
+  try { await A.postComment(key, adf, !isPublic); await markPostedViaDefang(key, body); if (isPublic) await rememberReply(accountId, key, body); }
   catch (e) { if (approvalId) await unuseApproval(String(approvalId)); throw e; }
   await audit({ action: 'outbound_allowed', by: accountId || 'agent', detail: `${isPublic ? 'Public reply' : 'Internal note'} on ${key}${approvalId ? ' (approved)' : ''}` });
   return { decision: 'posted', message: `Posted ${isPublic ? 'a reply the customer can see' : 'an internal note'} on ${key}.` };

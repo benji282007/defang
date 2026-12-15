@@ -3,7 +3,7 @@ import { kvs } from '@forge/kvs';
 import { cleanAdf, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
 import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
-import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang } from './store.js';
+import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang, recentReplies } from './store.js';
 import { adfToText } from './core/clean.js';
 import { leakReasons } from './core/provenance.js';
 
@@ -11,7 +11,8 @@ import { leakReasons } from './core/provenance.js';
 export async function trustOf(user, settings) {
   if (settings?.treatStaffAsUntrusted || !user) return 'external';
   if (user.accountType && user.accountType !== 'atlassian') return 'external';
-  return (await A.isLicensed(user.accountId)) ? 'internal' : 'external';
+  const lic = await A.isLicensed(user.accountId);
+  return lic === null ? 'unknown' : lic ? 'internal' : 'external'; // unknown: read as outside text, but never auto-removed
 }
 
 /** Hosts Defang never disarms: Atlassian's CDNs, this site's own host, and the admin's extra hosts. */
@@ -133,7 +134,7 @@ export async function handleJiraEvent(event) {
   const descriptionChanged = event.eventType === 'avi:jira:created:issue'
     || (event.changelog?.items || []).some((i) => String(i.field || i.fieldId).toLowerCase() === 'description')
     || !event.changelog;
-  if (event.eventType !== 'avi:jira:commented:issue' && descriptionChanged) {
+  if (!event.comment?.id && descriptionChanged) {
     const issue = await A.getIssue(issueKey);
     const reporter = issue.fields.reporter || issue.fields.creator;
     if (issue.fields.description) {
@@ -159,15 +160,16 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
   if (event_isPrivate(cm) || !cm.author?.accountId) return { backstop: 'not public' };
   if ((await trustOf(cm.author, settings)) !== 'internal') return { backstop: 'not staff' };
   const text = adfToText(cm.body);
-  if (await postedViaDefang(text)) return { backstop: 'posted by Defang' };
+  if (await postedViaDefang(issueKey, text)) return { backstop: 'posted by Defang' };
   const reads = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey);
   if (!reads.length) return { backstop: 'no recent reads' };
   const issue = await A.getIssue(issueKey);
+  if (issue.fields.project?.projectTypeKey && issue.fields.project.projectTypeKey !== 'service_desk') return { backstop: 'not a service project' };
   const reporter = issue.fields.reporter || issue.fields.creator;
   if ((await trustOf(reporter, settings)) !== 'external') return { backstop: 'no customer on this issue' };
   const comments = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id && c.jsdPublic !== false && !c.visibility);
   const visible = [issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
-  const reasons = leakReasons(text, { visible, sources: reads });
+  const reasons = leakReasons(text, { visible, sources: reads, prior: (await recentReplies(cm.author.accountId, issueKey)).filter((t) => t !== text) });
   if (!reasons.length) return { backstop: 'ok' };
   await A.setCommentInternal(cm.id, true);
   const item = await putItem({
@@ -187,7 +189,8 @@ const event_isPrivate = (cm) => !!cm.visibility || cm.jsdPublic === false;
 // anonymous and app authors are outside.
 export async function confluenceTrust(accountId, settings) {
   if (settings.treatStaffAsUntrusted || !accountId) return 'external';
-  return (await A.accountTypeOf(accountId)) === 'atlassian' ? 'internal' : 'external';
+  const type = await A.accountTypeOf(accountId);
+  return type === null ? 'unknown' : type === 'atlassian' ? 'internal' : 'external';
 }
 export async function handleConfluenceEvent(event) {
   const settings = await getSettings();

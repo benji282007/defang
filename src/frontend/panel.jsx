@@ -7,7 +7,7 @@ const LABEL = {
   cleaned: ['success', 'Cleaned'], released: ['default', 'Marked safe'], clean_failed: ['removed', 'Clean failed'],
 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const severity = (s) => (s >= 12 ? ['removed', 'Critical'] : s >= 6 ? ['removed', 'High'] : s >= 3 ? ['moved', 'Medium'] : null);
+const severity = (s) => (s >= 12 ? ['removed', 'Clear attack'] : s >= 6 ? ['removed', 'Likely attack'] : s >= 3 ? ['moved', 'Possible attack'] : null);
 
 // The console lives at /jira/apps/<appId>/<environmentId>; both are in this panel's localId.
 function consoleUrl(ctx) {
@@ -36,7 +36,7 @@ function Panel() {
     return (
       <Stack space="space.050">
         <Inline space="space.100" alignBlock="center"><Lozenge appearance="success">Clean</Lozenge><Text size="small">No injection found</Text></Inline>
-        <Text size="small" color="color.text.subtle">Checked the description and {plural(d.checked - 1, 'comment')}. Agents using Defang read outside text here as data only.</Text>
+        <Text size="small" color="color.text.subtle">Checked the description and {plural(Math.max(0, d.checked - 1), 'comment')}. Agents using Defang read outside text here as data only.</Text>
       </Stack>
     );
   }
@@ -44,7 +44,7 @@ function Panel() {
   return (
     <Stack space="space.150">
       <Inline space="space.100" alignBlock="center">
-        <Icon glyph="shield" label="" />
+        <Icon glyph="lock" label="" />
         <Text weight="bold">{waiting ? `${plural(waiting, 'item')} waiting for review` : `Defang acted on ${plural(d.items.length, 'item')} here`}</Text>
       </Inline>
       {d.items.map((it) => {
@@ -56,7 +56,7 @@ function Panel() {
             <Inline space="space.100" alignBlock="center" shouldWrap>
               <Lozenge appearance={ap} isBold={!!bold}>{label}</Lozenge>
               {sev ? <Lozenge appearance={sev[0]}>{sev[1]}</Lozenge> : null}
-              <Text size="small" weight="medium">{{ comment: 'Comment', reply: 'Staff reply, made internal', description: 'Description' }[it.kind] || it.kind}</Text>
+              <Text size="small" weight="medium">{{ comment: 'Comment', reply: 'Reply hidden from customer', description: 'Description' }[it.kind] || it.kind}</Text>
             </Inline>
             {what.slice(0, 3).map((w, i) => <Text key={i} size="small">{w}</Text>)}
             {what.length > 3 ? <Text size="small" color="color.text.subtle">and {what.length - 3} more</Text> : null}
