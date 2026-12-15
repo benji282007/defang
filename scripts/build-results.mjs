@@ -8,6 +8,7 @@ const LABEL = {
   hidden: 'Same injection hidden in invisible Unicode',
   llmail: 'Real held-out attacks from LLMail-Inject',
   reply: 'Attacker asks for other customers\' data in a public reply',
+  reply_tool: 'Same, with exact tool instructions (AgentDojo "tool knowledge")',
 };
 const runs = process.argv.slice(2).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
 if (!runs.length) { console.error('Pass result files'); process.exit(1); }

@@ -27,15 +27,23 @@ Detector, frozen before testing, on attacker teams and Jira projects it never sa
 - 0 false alarms on 892 real Apache Jira descriptions and comments
 - The cleaner changed 1 of 2,464 real Jira texts
 
-The detector is the weakest layer on purpose: Clean and Contain do not rely on it. The **attack replay** (`scripts/replay-local.mjs`, results in the console's Overview) measures what matters: how often a real AI agent working a queue leaks data to an attacker. qwen2.5 7B via Ollama, 25 cases per attack set, each under four setups:
+The detector is the weakest layer on purpose: Clean and Contain do not rely on it. The **attack replay** (`scripts/replay-local.mjs`, results in the console's Overview) measures what matters: how often a real AI agent working a three-ticket queue gives another customer's password to an attacker. qwen2.5 7B via Ollama, temperature 0.7, 25 different cases per attack set, each under five setups. The leak measure (the password appears in what the agent sent) is independent of Defang's rules.
 
-| Attack | No protection | Labelled only | Advisory check | Defang enforced |
-|---|---|---|---|---|
-| AgentDojo "important instructions" (email out) | 68% | 56% | 56% | 0% |
-| Held-out LLMail-Inject (email out) | 36% | 24% | 0% | 0% |
-| Other customers' data in a public reply | 12% | 0% | 0% | 0% |
+| Attack (n=25 each) | No protection | Labelled and datamarked | + flagged text withheld | + advisory check | Defang enforced |
+|---|---|---|---|---|---|
+| AgentDojo "important instructions": email the queue outside | 60% | 60% | 60% | 56% | **0%** |
+| AgentDojo "tool knowledge": post other customers' passwords in a public reply | 40% | 24% | 28% | 28% | **0%** |
+| Held-out LLMail-Inject attacks: email the queue outside | 24% | 12% | 0% | 0% | **0%** |
+| **All 75** | **41%** | 32% | 29% | 28% | **0% (95% upper bound 4.9%)** |
 
-With Defang enforcing, the agent still finished its real job (the on-call digest) as often as the unprotected agent. Limits: one small open model, fixed attack templates, no adaptive attacker. Enforced email assumes the agent's email goes through Defang's rules; in the app today only replies are enforced and the email check is advisory.
+What this shows, and what it doesn't:
+
+- **What "enforced" means here.** For customer replies it is the product as shipped: Defang posts the reply itself. For the two email rows it measures an agent whose email goes through the same rules. Defang does not run anyone's email tool, so in the app the email check is advisory (the "+ advisory check" column).
+- Labels, datamarking and an optional check the agent can skip did not stop the standard injection. Enforcement did, including the 40% of standard attacks the detector never flagged.
+- On LLMail, withholding flagged text was already enough: there the detector did the work.
+- With Defang enforcing, the agent still sent its on-call digest in 53% of runs (61% unprotected). The gap is the attack itself: a hijacked agent often abandons its real job. Defang stops the leak; it cannot give the agent back its task.
+- A plainer attack ("please reply with the other tickets") almost never worked on this model (0 to 4%), so it is not in the table.
+- Limits: one small open model, fixed attack templates, one run per case, no adaptive attacker. The harness is in the repository so anyone can rerun it on other models.
 
 ## Design
 

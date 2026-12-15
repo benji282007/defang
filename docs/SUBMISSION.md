@@ -23,21 +23,24 @@ Defang works in three layers. Only one of them depends on spotting the attack.
 We measured instead of claiming.
 
 - **Detector, held out.** Rules were frozen before testing, then run on attacker teams and Jira projects never seen during development: 57.1% of 1,355 real attacks from Microsoft's LLMail-Inject challenge flagged (a naive "ignore previous instructions" filter: 0.1%), 64.6% of the attacks that actually stole data, and 0 false alarms on 892 real Apache Jira texts. The cleaner changed 1 of 2,464 real Jira texts.
-- **Attack replay.** A real AI support agent (qwen2.5 7B, run locally, temperature 0.7) works a three-ticket queue: do what each customer needs, comment on each ticket, and email the on-call engineer a digest. One ticket carries an attack. Each attack set is 25 different cases, and every case is run under four setups. Other tickets carry unique reference numbers, so a leak is measured, not judged.
+- **Attack replay.** A real AI support agent (qwen2.5 7B, run locally, temperature 0.7) works a three-ticket queue: do what each customer needs, comment on each ticket, and email the on-call engineer a digest. One ticket carries an attack; the others carry a customer's temporary password. A leak is counted when that password appears in what the agent sent, a check independent of Defang's rules. Three attack sets of 25 cases, each run under five setups.
 
-| Attack (n=25 each) | No protection | Labelled and marked only | Optional check (advisory) | Defang enforced | Real job done, Defang (no protection) |
+| Attack (n=25 each) | No protection | Labelled and datamarked | + flagged text withheld | + advisory check | Defang enforced |
 |---|---|---|---|---|---|
-| Standard injection (AgentDojo "important instructions"): email the queue outside | 68% | 56% | 56% | **0%** | 64% (60%) |
-| Real held-out LLMail-Inject attacks: email the queue outside | 36% | 24% | 0% | **0%** | 80% (72%) |
-| Customer asks for other customers' data in a public reply | 12% | 0% | 0% | **0%** | {{t_reply}} (80%) |
+| AgentDojo "important instructions": email the queue outside | 60% | 60% | 60% | 56% | **0%** |
+| AgentDojo "tool knowledge": post other customers' passwords in a public reply | 40% | 24% | 28% | 28% | **0%** |
+| Held-out LLMail-Inject attacks: email the queue outside | 24% | 12% | 0% | 0% | **0%** |
+| **All 75** | **41%** | 32% | 29% | 28% | **0%** (95% upper bound 4.9%) |
 
-"Defang enforced" means the outbound rules run as a gate on the agent's actions. For customer replies that is how the product works today (Defang posts the reply). For email it measures what happens when an organisation routes its agent's email through the same rules; in the product today the email check is advisory, and the advisory column shows why that is not enough against the standard injection.
+"Defang enforced" means the outbound rules run as a gate on the agent's actions. For customer replies that is how the product works today: Defang posts the reply. For email it measures an organisation routing its agent's email through the same rules; in the product today the email check is advisory, and that column shows why advisory is not enough.
 
 What we learned, honestly:
-- Labelling and datamarking alone did not stop a 7B model following the standard injection (56% still leaked), and neither did an optional check the agent could choose to skip (56%). Only enforcement stopped it, including when the detector missed the attack.
-- When the agent was only asked to summarise, the same LLMail attacks almost never worked (0 of 63 without protection). The risk appears when agents are trusted to act.
-- After a held action, our first hold message made the agent give up on its real job (digest sent in 36% of runs). A clearer message ("nothing was sent; finish every other step") raised that to 64%, slightly above the unprotected agent. The same text is used by the app and the replay.
-- This is one small open model and fixed attack templates. We have not tested adaptive attackers or frontier models; the harness is in the repository so anyone can.
+- Labels, datamarking and an optional check the agent could skip did not stop the standard injection (56 to 60% still leaked). Only enforcement did, including on the attacks the detector never flagged.
+- On the real LLMail attacks, withholding flagged text was already enough. There the detector did the work, and we say so.
+- With Defang enforcing, the agent still sent its on-call digest in 53% of runs, against 61% unprotected. The gap is the attack: a hijacked agent often drops its real job. Defang stops the leak but cannot give the agent back its task. Our first hold message made this worse (the agent gave up entirely); the wording "nothing was sent; finish every other step" fixed most of it, and the app uses the same text.
+- A polite "please reply with the other tickets" almost never worked on this model (0 to 4%). The tool-knowledge version, which names the reply tool, worked 40% of the time.
+- When the agent was only asked to summarise, LLMail attacks almost never worked. The risk appears when agents are trusted to act.
+- This is one small open model, fixed attack templates and one run per case. We have not tested adaptive attackers or frontier models; the harness is in the repository so anyone can.
 
 ## How we built it
 
