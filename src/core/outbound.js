@@ -35,6 +35,8 @@ export function assessOutbound(a, ctx) {
   const domains = [...destination.matchAll(EMAIL)].map((m) => m[1].toLowerCase());
   const outsideDomains = domains.filter((d) => !internal.some((x) => d === x || d.endsWith('.' + x)));
   for (const d of outsideDomains) reasons.push(`Recipient domain ${d} is outside your organisation`);
+  // Fail closed: an email whose recipient is not an address Defang can check (a name, a group, blank) is held.
+  if (type === 'email' && !domains.length) reasons.push(`Recipient "${destination.slice(0, 60) || '(none)'}" is not an email address Defang can check`);
   for (const u of destination.match(URLS) || []) if (!isTrusted(u, trusted)) reasons.push(`Destination ${hostOf(u)} is not a trusted host`);
   for (const u of content.match(URLS) || []) {
     if (!isTrusted(u, trusted)) { reasons.push(`Content links to untrusted host ${hostOf(u)}${/[?#=]/.test(u) ? ' with data in the URL' : ''}`); break; }

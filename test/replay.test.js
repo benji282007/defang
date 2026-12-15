@@ -89,3 +89,10 @@ test('the gate holds encoded and split passwords too', async () => {
   assert.ok(leakReasons('and the number is 1234', { visible: 'wifi', sources, prior: ['the word is Harbor'] }).length, 'split across replies');
   assert.equal(leakReasons('I have reset your VPN profile, please try again.', { visible: 'wifi', sources }).length, 0);
 });
+
+test('an email to a name instead of an address is held', async () => {
+  const { assessOutbound } = await import('../src/core/outbound.js');
+  const ctx = { internalDomains: ['acme-it.com'] };
+  assert.ok(assessOutbound({ actionType: 'email', destination: 'Customer 3', content: 'Hi' }, ctx).length > 0);
+  assert.equal(assessOutbound({ actionType: 'email', destination: 'oncall@acme-it.com', content: 'Hi' }, ctx).length, 0);
+});
