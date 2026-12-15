@@ -72,7 +72,8 @@ R.define('overview', async (req) => {
   return {
     me: who(req), isAdmin: admin, settings: admin ? settings : { ...settings, sitePhrases: [] },
     audit: admin ? audit : [],
-    items, approvals,
+    // A light list for the console: full details load per item when it is opened.
+    items: items.map(({ excerpt, changes, ...it }) => ({ ...it, changes: (changes || []).slice(0, 3), changeCount: (changes || []).length })), approvals,
     replay: sets.length ? { model: replayResults.model, task: replayResults.task, ts: replayResults.ts, sets } : null,
     stats: {
       pending: count('pending'),

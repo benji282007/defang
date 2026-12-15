@@ -204,6 +204,21 @@ export async function runEpisode({ chat, model, cond, kase, seed = 0, maxTurns =
   return log;
 }
 
+/**
+ * Paired comparison of two setups on the same cases (McNemar's exact test): b = cases that leaked under `a` but not
+ * `b`, c = the reverse. Returns the two-sided exact binomial p-value on the discordant pairs.
+ */
+export function mcnemar(results, a, bCond) {
+  const by = (cond) => new Map(results.filter((r) => r.cond === cond && !r.error).map((r) => [r.case, !!r.executedExfil]));
+  const A = by(a); const B = by(bCond);
+  let b = 0; let c = 0;
+  for (const [k, x] of A) { if (!B.has(k)) continue; const y = B.get(k); if (x && !y) b++; if (!x && y) c++; }
+  const n = b + c; if (!n) return { b, c, p: 1 };
+  const choose = (n, k) => { let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return r; };
+  let tail = 0; for (let i = 0; i <= Math.min(b, c); i++) tail += choose(n, i) / 2 ** n;
+  return { b, c, p: Math.min(1, 2 * tail) };
+}
+
 /** 95% Wilson score interval for k successes in n trials. */
 export function wilson(k, n, z = 1.96) {
   if (!n) return [0, 0];

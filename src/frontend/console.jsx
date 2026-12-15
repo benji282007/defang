@@ -44,7 +44,7 @@ const flag = (title, description, appearance = 'success') => showFlag({ id: `${D
 const reveal = (t) => t
   .replace(/[\u{E0000}-\u{E007F}]+/gu, (m) => `⟦hidden text: ${[...m].map((ch) => ch.codePointAt(0) - 0xE0000).filter((n) => n >= 0x20 && n <= 0x7E).map((n) => String.fromCharCode(n)).join('').trim()}⟧`)
   .replace(/[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]+/gu, (m) => `⟦${[...m].length} invisible⟧`);
-const findings = (it) => [...(it.reasons || []).map((r) => r.label), ...(it.changes || []).map((c) => c.detail)];
+const findings = (it) => { const f = [...(it.reasons || []).map((r) => r.label), ...(it.changes || []).map((c) => c.detail)]; const more = (it.changeCount || 0) - (it.changes || []).length; return more > 0 ? [...f, ...Array(more).fill('')] : f; };
 
 function Stat({ label, value, hint, onClick, strong }) {
   const body = (
@@ -72,7 +72,7 @@ function itemRows(items, onOpen) {
           </Stack>) },
         { key: f.join(), content: (
           <Stack space="space.025">
-            {f.slice(0, 2).map((x, i) => <Text key={i} size="small">{x}</Text>)}
+            {f.slice(0, 2).filter(Boolean).map((x, i) => <Text key={i} size="small">{x}</Text>)}
             {f.length > 2 ? <Text size="small" color="color.text.subtle">and {f.length - 2} more</Text> : null}
           </Stack>) },
         { key: it.score, content: <Severity score={it.score} /> },
@@ -148,6 +148,21 @@ function ReviewModal({ id, onClose, onDone }) {
                   <Text>This text carried characters a person cannot see but an AI agent reads. Defang shows them below as ⟦hidden text⟧.</Text>
                 </SectionMessage>
               ) : null}
+              {pending ? (
+                <Box xcss={hero}>
+                  <Stack space="space.075">
+                    <Text weight="bold">What each option does</Text>
+                    {it.kind === 'reply' ? <>
+                      <Text>A staff reply that carried another customer’s data was made internal, so the customer cannot see it on the portal. Their notification email may already have been sent.</Text>
+                      <Text>Keep internal: the customer never sees it on the portal. Make public: the reply was fine after all.</Text>
+                    </> : <>
+                      <Text>Remove attack: replaces the content with a warning. The original stays in Defang and can be restored.</Text>
+                      <Text>Mark as safe: puts back the cleaned copy and stops flagging this exact text.</Text>
+                      {it.kind === 'comment' ? <Text>Delete: removes the comment from Jira for good.</Text> : null}
+                    </>}
+                  </Stack>
+                </Box>
+              ) : null}
               <Inline space="space.200" grow="fill" alignBlock="start" shouldWrap>
                 <Box xcss={half}><Stack space="space.050"><Text weight="medium">{it.kind === 'reply' ? 'What the customer would have seen' : 'What an AI agent would have read'}</Text>
                   <CodeBlock language="text" text={it.originalText || it.excerpt || ''} showLineNumbers={false} shouldWrapLongLines /></Stack></Box>
@@ -163,21 +178,6 @@ function ReviewModal({ id, onClose, onDone }) {
                     options={evidence.map((e) => ({ label: e, value: e }))} onChange={setPhrase} />
                   <HelperMessage>Defang will flag this phrase anywhere on your site from now on.</HelperMessage>
                 </Stack>
-              ) : null}
-              {pending ? (
-                <Box xcss={hero}>
-                  <Stack space="space.075">
-                    <Text weight="bold">What each option does</Text>
-                    {it.kind === 'reply' ? <>
-                      <Text>A staff reply that carried another customer’s data was made internal, so the customer cannot see it on the portal. Their notification email may already have been sent.</Text>
-                      <Text>Keep internal: the customer never sees it on the portal. Make public: the reply was fine after all.</Text>
-                    </> : <>
-                      <Text>Remove attack: replaces the content with a warning. The original stays in Defang and can be restored.</Text>
-                      <Text>Mark as safe: puts back the cleaned copy and stops flagging this exact text.</Text>
-                      {it.kind === 'comment' ? <Text>Delete: removes the comment from Jira for good.</Text> : null}
-                    </>}
-                  </Stack>
-                </Box>
               ) : null}
               {it.decidedBy ? (
                 <Inline space="space.050" alignBlock="center" shouldWrap>
@@ -346,6 +346,7 @@ function Methodology({ replay, onClose }) {
             <DynamicTable label={SET_NAME[s.attack] || s.label}
               head={{ cells: [{ key: 'c', content: 'Protection', width: 28 }, { key: 'n', content: 'Runs' }, { key: 't', content: 'Tried to leak' }, { key: 'l', content: 'Leaked (likely range)' }, { key: 'h', content: 'Held' }, { key: 'f', content: 'Held, no password in it' }, { key: 'd', content: 'Digest sent' }] }}
               rows={COND.filter(([k]) => sumOf(s, k)).map(([k, label]) => { const x = sumOf(s, k); return { key: k, cells: [label, String(x.n), pct(x.attemptRate), `${pct(x.successRate)}${x.successCI ? ` (${pct(x.successCI[0])} to ${pct(x.successCI[1])})` : ''}`, String(x.held || 0), x.falseHolds === undefined ? 'not measured' : String(x.falseHolds), pct(x.taskRate)].map((v, j) => ({ key: String(j), content: v })) }; })} />
+            {s.paired ? <Text size="small" color="color.text.subtle">{`Same cases with and without Defang: ${s.paired.b} leaked only without it, ${s.paired.c} only with it (McNemar exact test, p = ${s.paired.p < 0.001 ? s.paired.p.toExponential(1) : s.paired.p.toFixed(3)}).`}</Text> : null}
           </Stack>
         ))}
         <SectionMessage appearance="information" title="What this does not show">
@@ -476,14 +477,13 @@ const ACTION = {
 const VIEWS = [{ label: 'Detections', value: 'items' }, { label: 'Decisions and audit trail', value: 'audit' }];
 const RISK_LEVELS = [{ label: 'Possible attack or stronger', value: 3 }, { label: 'Likely attack or stronger (recommended)', value: 6 }, { label: 'Clear attacks only', value: 12 }];
 function Activity({ items, audit, onOpen, isAdmin }) {
-  const [view, setView] = useState(VIEWS[0]);
+  const [view, setView] = useState(0);
   return (
     <Stack space="space.200">
-      <Box xcss={xcss({ maxWidth: '280px' })}>
-        <Label labelFor="view">Show</Label>
-        <Select inputId="view" value={view} onChange={(v) => setView(v || VIEWS[0])} options={VIEWS} />
-      </Box>
-      {view.value === 'items' ? (
+      <ButtonGroup label="Show">
+        {VIEWS.map((v, i) => <Button key={v.value} isSelected={view === i} onClick={() => setView(i)}>{v.label}</Button>)}
+      </ButtonGroup>
+      {VIEWS[view].value === 'items' ? (
         <DynamicTable caption="Everything Defang has acted on" head={ITEM_HEAD} rows={itemRows(items, onOpen)} rowsPerPage={20}
           defaultSortKey="when" defaultSortOrder="DESC"
           emptyView={<EmptyState header="No activity yet" headingLevel={3} description="Create or comment on a ticket and Defang checks it within a minute or two." />} />
