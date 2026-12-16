@@ -50,7 +50,7 @@ Three caveats that matter:
 
 - **Small local models and fixed attacks.** Two open 7-8B models; a second model (llama3.1 8B) resisted the attacks even unprotected. The attacks are templates, not an attacker that adapts to each hold.
 - **Email is advisory in the app.** The email rows show an agent whose email goes through Defang's rules; Defang does not run anyone's email tool.
-- **Disguises.** The gate decodes the disguises listed below; the attacks it does not decode are listed too, and an attacker who knows them can use them.
+- **Disguises.** The gate decodes the disguises listed below; the attacks it does not decode are listed too, and an attacker who knows them can use them. A second model re-read all 319 replies from the follow-up runs as an independent check; a hand audit of everything it flagged under Defang found one further partial leak (four digits of a password, without the word).
 
 Every table, the per-set numbers, the second model, the cost to the agent's real work, and an independent second check of the leak labels are in **[docs/EVIDENCE.md](docs/EVIDENCE.md)**.
 
@@ -63,6 +63,7 @@ To avoid holding ordinary replies, a value that appears in tickets from three or
 It does not catch:
 
 - **Paraphrase and summaries.** "Ben's VPN is broken and he's in Berlin" carries no distinctive value and no copied passage.
+- **Part of a value.** Four digits of a password without its word part are not matched (this happened once in 129 runs).
 - **Disguises the gate does not decode.** Arithmetic beyond shifting every digit ("4470+1"), look-alike letters from other alphabets, number words in languages other than English, French, Spanish, German and Italian, ciphers other than ROT13, and digits split across replies. (Leetspeak, ROT13, other-language digits and shifted digits were added after the v8 runs.)
 - **Data that is not distinctive.** Names, addresses, word-only passphrases and short PINs are not matched; only emails, long numbers, mixed letter-and-digit codes and copied passages are.
 - **Reads outside Defang.** If the agent read the other ticket through another tool, Defang has no record of it. The backstop then also has nothing to compare against.
