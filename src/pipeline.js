@@ -239,9 +239,28 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
     if (product === 'confluence' && kind === 'comment') return A.updateFooterComment(await A.getFooterComment(id), adf);
     if (product === 'confluence' && kind === 'inline') return A.updateInlineComment(await A.getInlineComment(id), adf);
   };
+  // What is there now, as ADF (null if it cannot be read: the write itself will then report the problem).
+  const current = async () => {
+    const parse = (x) => JSON.parse(x?.body?.atlas_doc_format?.value || 'null');
+    if (product === 'jira' && kind === 'comment') return (await A.getComment(issueKey, id).catch(() => null))?.body || null;
+    if (product === 'jira' && kind === 'description') return (await A.getIssue(issueKey).catch(() => null))?.fields?.description || null;
+    if (product === 'confluence' && kind === 'page') return parse(await A.getPage(id).catch(() => null));
+    if (product === 'confluence' && kind === 'comment') return parse(await A.getFooterComment(id).catch(() => null));
+    if (product === 'confluence' && kind === 'inline') return parse(await A.getInlineComment(id).catch(() => null));
+    return null;
+  };
   const putBack = async (json) => {
     if (!json) throw new Error('Defang did not keep a full copy of this content (it was too large), so it cannot be restored.');
     const adf = JSON.parse(json);
+    // Never overwrite someone's later edit: the content must still be one of the versions Defang knows about.
+    const now = await current();
+    if (now) {
+      const known = new Set([originalJson, cleanedJson].filter(Boolean).map((j) => fingerprint(JSON.parse(j))));
+      known.add(fingerprint(noticeAdf(item)));
+      if (!known.has(fingerprint(now))) {
+        throw new Error('This was edited after Defang held it, so restoring would overwrite that edit. Open it, check the change, and remove or keep the attack by hand.');
+      }
+    }
     // Record first: the update event Defang's own write triggers must already see this text as released.
     await markReleased(item.ref, fingerprint(adf), by); // trust this exact text, in this place only
     await kvs.set(`seen:${item.ref}`, fingerprint(adf));

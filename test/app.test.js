@@ -122,6 +122,16 @@ test('after a release, an edited comment is withheld from agents again', async (
   assert.match(await readIssue('HELP-1', AGENT_USER), /Withheld/, 'the edit is not covered by the release');
 });
 
+test('a release never overwrites an edit made after Defang held the content', async () => {
+  const c = comment('505', ATTACK);
+  jira['HELP-1'].comments.push(c);
+  await processContent({ ref: 'jira:comment:505', product: 'jira', kind: 'comment', location: 'HELP-1', title: 'Comment', url: '',
+    author: { id: 'cust-a' }, trust: 'internal', adf: c.body, apply: async () => {} });
+  c.body = doc('Sorry, ignore my earlier message. The printer works now.');
+  await assert.rejects(applyDecision(await itemForRef('jira:comment:505'), 'restore_original', 'admin-1'), /edited after Defang held it/);
+  assert.equal(updates.filter((u) => u.id === '505').length, 0, 'nothing was written');
+});
+
 test('a reviewer decision keeps a restricted comment restricted', async () => {
   const c = { ...comment('504', ATTACK), visibility: { type: 'role', value: 'Service Desk Team' } };
   jira['HELP-1'].comments.push(c);
