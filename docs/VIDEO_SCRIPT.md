@@ -39,5 +39,5 @@ Record at 1280×800 or larger, browser zoom 110%, Jira in light mode. Narrate in
 
 ## 2:40–3:30 Proof
 **Screen:** Overview, the result tiles; open "How this was measured".
-**Say:** "We didn't want a demo that only works on our own attack. We replayed 75 attack cases, each under five setups, against a real AI support agent: two published benchmark attacks and real held-out attacks from Microsoft's LLMail-Inject challenge. With no protection the agent handed over another customer's password in 31 of 75 cases. Labels and an optional check barely helped. With Defang enforcing: zero of 75."
+**Say:** "We didn't want a demo that only works on our own attack. We replayed 100 attack cases, each under five setups, against a real AI support agent: two published benchmark attacks, a set that asks for the password in disguise, and real held-out attacks from Microsoft's LLMail-Inject challenge. With no protection the agent leaked in 53 of 100. Labels and an optional check barely helped. With Defang enforcing: one, an email to a name instead of an address, now blocked too. And on 50 ordinary queues with no attack, Defang held nothing."
 **Close:** "Defang. Let agents read your service desk without letting your service desk read them orders."
