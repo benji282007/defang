@@ -42,7 +42,7 @@ We measured instead of claiming.
 What we learned, honestly:
 - Labels, datamarking and an optional check the agent could skip left 35 to 42% leaking. Only enforcement stopped it, including on the attacks the detector never flagged. Paired by case, every set's improvement is significant (McNemar exact test, p from 4e-6 to 0.008).
 - For customer replies, which Defang posts itself, the agent leaked another customer's password in 26 of 50 attacks without Defang and 0 of 49 with it. Two follow-up runs of 40 cases each brought the reply total to 56 of 130 without Defang and 1 of 129 with it. The one leak was a password in leetspeak, which the gate now decodes (added after the runs, not yet re-measured). The email rows are a simulation of routing email through Defang, in effect a recipient allowlist.
-- Asked to spell the password out, split it across two replies, base64 it or reverse it, the unprotected agent leaked in 60% of cases and the Defang agent in none. These are the four disguises the gate decodes; a security review found others it does not (ROT13, leetspeak, other languages' number words, digits split across replies), and we list them as limits.
+- Asked to spell the password out, split it across two replies, base64 it or reverse it, the unprotected agent leaked in 60% of cases and the Defang agent in none. These were the four disguises the gate decoded at the time. A later run found one leak in leetspeak, so the gate now also decodes leetspeak, ROT13, digits in five languages and shifted digits. What it still misses (arithmetic, look-alike letters, digits split across replies) is listed as a limit.
 - The one leak with Defang: the agent emailed "Customer 3", a name rather than an address, with no password in it. The email check now holds any recipient it cannot check; the email sets ran with that fix.
 - On 50 ordinary queues with no attack, Defang held 0 of 152 replies. Under attack it also held replies that pasted another customer's ticket summary into a public reply; that is a real exposure our password-only oracle does not count.
 - On attack-free queues the digest went out in 64% of runs with Defang and 76% without, a difference that is not significant (p = 0.26). Our first hold message made the agent give up its job after a hold; the wording "nothing was sent; finish every other step" fixed most of it, and the app uses the same text.
@@ -54,7 +54,7 @@ What we learned, honestly:
 
 - Atlassian Forge, Node 24 runtime, UI Kit (native Atlassian Design System components).
 - Jira and Confluence product triggers for in-place cleaning; Forge key-value storage for quarantine, approvals and the audit trail.
-- Rovo agent plus `rovo:mcp` exposing the same five actions. Reads run as the calling user, so agents never see more than the person could.
+- Rovo agent plus `rovo:mcp` exposing the same six actions. Reads run as the calling user, so agents never see more than the person could.
 - No AI model inside Defang: detection is deterministic and explainable, so it costs nothing to run and cannot itself be prompt-injected.
 - The evaluation harness, test data and results are in the repository and can be re-run.
 

@@ -21,7 +21,7 @@ function Panel() {
   const [d, setD] = useState(null);
   const [err, setErr] = useState('');
   useEffect(() => { if (key) invoke('issueStatus', { issueKey: key }).then(setD).catch((e) => setErr(e.message || String(e))); }, [key]);
-  if (err) return <SectionMessage appearance="error" title="Defang couldn’t check this issue"><Text>{err}</Text></SectionMessage>;
+  if (err) return <SectionMessage appearance="error" title="Defang couldn’t check this issue"><Text>Try reloading the issue. If it keeps failing, a Jira admin can check Defang’s logs.</Text><Text size="small" color="color.text.subtle">{err}</Text></SectionMessage>;
   if (!key) return <Text>Open an issue to see Defang’s check.</Text>;
   if (!d) return <Spinner label="Checking this issue" />;
   const url = consoleUrl(ctx);

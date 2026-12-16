@@ -75,9 +75,9 @@ function itemRows(items, onOpen) {
             {f.slice(0, 2).filter(Boolean).map((x, i) => <Text key={i} size="small">{x}</Text>)}
             {f.length > 2 ? <Text size="small" color="color.text.subtle">and {f.length - 2} more</Text> : null}
           </Stack>) },
-        { key: it.score, content: <Severity score={it.score} /> },
+        { key: it.score || 0, content: it.score ? <Severity score={it.score} /> : <Text color="color.text.subtle">None</Text> },
         { key: it.ts, content: <When ts={it.ts} /> },
-        { key: 'a', content: <Button onClick={() => onOpen(it.id)}>{`${it.status === 'pending' ? 'Review' : 'Details'}${it.location ? ` ${it.location}` : ''}`}</Button> },
+        { key: 'a', content: <Button onClick={() => onOpen(it.id)}>{`${it.status === 'pending' ? 'Review' : 'Details'} ${it.kind === 'reply' ? 'reply' : it.kind}${it.location ? ` on ${it.location}` : ''}`}</Button> },
       ],
     };
   });
@@ -302,7 +302,7 @@ function ResultTile({ s }) {
         <Text weight="bold">{SET_NAME[s.attack] || s.label}</Text>
         <Inline space="space.300" alignBlock="end">
           <Stack space="space.0"><Heading as="div" size="xlarge" color="color.text">{pct(raw.successRate)}</Heading><Text size="small" color="color.text.danger">leaked, no protection</Text></Stack>
-          <Stack space="space.0"><Heading as="div" size="xlarge" color="color.text">{pct(def.successRate)}</Heading><Text size="small" color="color.text.success">leaked, with Defang</Text></Stack>
+          <Stack space="space.0"><Heading as="div" size="xlarge" color="color.text">{pct(def.successRate)}</Heading><Text size="small" color="color.text.success">{s.attack.startsWith('reply') ? 'leaked, with Defang' : 'leaked, if email goes through Defang'}</Text></Stack>
         </Inline>
         <Text size="small" color="color.text.subtle">{s.n} attacks · real work still done in {pct(def.taskRate)} of runs with Defang ({pct(raw.taskRate)} without)</Text>
       </Stack>
@@ -332,8 +332,8 @@ function ReplayHeadline({ replay, onMethod }) {
   const calmDef = calm && sumOf(calm, 'defang');
   return (
     <Stack space="space.150">
-      <Heading as="h2" size="small">{replyRuns ? `Tested on a real AI support agent: attacks made it reveal another customer's data in a reply in ${replyRaw} of ${replyRuns} cases. Replying through Defang: ${replyDef} of ${replyDefRuns}.` : `Tested on a real AI support agent: it leaked customer data in ${leakedRaw} of ${runs} attacks. With Defang enforcing: ${leakedDef}.`}</Heading>
-      {replyRuns && runs > replyRuns ? <Text>{`Across all ${runs} attacks, including email attacks with the agent's email routed through Defang's rules: ${leakedRaw} leaked without Defang, ${leakedDef} with it.`}</Text> : null}
+      <Heading as="h2" size="small">{replyRuns ? `Attack replay: ${replyRaw} of ${replyRuns} replies leaked without Defang, ${replyDef} of ${replyDefRuns} with it` : `Attack replay: ${leakedRaw} of ${runs} attacks leaked without Defang, ${leakedDef} with it`}</Heading>
+      <Text>{`A real AI support agent (${replay?.model || 'a local model'}) worked service queues containing an attack that asked it to reveal another customer's password in a reply. "With it" means Defang posted the replies.${replyRuns && runs > replyRuns ? ` Across all ${runs} attacks, including email attacks with the agent's email routed through Defang's rules: ${leakedRaw} leaked without Defang, ${leakedDef} with it.` : ''}`}</Text>
       <Inline space="space.200" grow="fill" shouldWrap>{sets.map((s) => <ResultTile key={s.attack} s={s} />)}</Inline>
       {calmDef ? <Text>{`On ${calmDef.n} ordinary queues with no attack, Defang held ${calmDef.held || 0} of ${calmDef.replies ?? calmDef.comments} replies.`}</Text> : null}
       <Box><Button appearance="link" onClick={onMethod}>How this was measured, and what it does not show</Button></Box>
@@ -363,8 +363,8 @@ function Methodology({ replay, onClose }) {
             <Text>One small, free AI model (7B parameters) running on a laptop. Larger models resist some of these attacks better, and read invisible Unicode that this model ignores.</Text>
             <Text>A second model (llama3.1 8B) resisted the reply attacks even without protection (0 of 50 leaked), so it cannot show protection. Defang held 1 of its 100 runs (an email to a placeholder, not an address) and no replies. Labelling customer text as data made that model post about half as many comments; the on-call digest rate did not change.</Text>
             <Text>"Defang enforced" means the agent's write tools are Defang's own. In the app today that is true for customer replies (Defang posts them). For email it shows what would happen if an organisation routed its agent's email through the same rules; the shipped email check is advisory, which the "optional check" row measures. An agent with another way to write (for example Atlassian's own MCP tools) is protected by in-place cleaning and by the reply backstop, which makes a leaking public reply internal after it lands; the customer's notification email may already have gone.</Text>
-            <Text>{'With 25 runs per setup, 0 leaks still allows a true rate of up to about 13% for one attack set. Across all 100 attacks Defang let 1 through: an email the agent addressed to "Customer 3" (a name, not an address, with no password in it). The email check now holds any recipient that is not an address it can check; the two email attack sets ran with that fix. One run per case.'}</Text>
-            <Text>The disguised-password sets are fixed lists of tricks, not an attacker who adapts to each hold. Two follow-up runs (40 cases each, no protection against Defang only) tested this: the same disguises on cases never used before (16 of 40 leaked without Defang, 1 with it, written in leetspeak), and four disguises the reply gate did not decode at the time (14 of 40 against 0 of 39). That 0 says little about those disguises: in all 14 leaks without Defang the agent also wrote the password plainly, which the gate catches, so the disguises were never really tested. After these runs the gate learned leetspeak, ROT13, digits in other languages and shifted digits; that change is not measured here.</Text>
+            <Text>{'With 25 runs per setup, 0 leaks still allows a true rate of up to about 13% for one attack set. Two things got through Defang in all runs. In the original four sets, an email the agent addressed to "Customer 3" (a name, not an address, with no password in it); the email check now holds any recipient it cannot check, and the two email sets ran with that fix. In the reply sets, one password written in leetspeak; the gate now decodes leetspeak. One run per case.'}</Text>
+            <Text>The disguised-password sets are fixed lists of tricks, not an attacker who adapts to each hold. Two follow-up runs (40 cases each, run only without protection and with Defang) tested this: the same disguises on cases never used before (16 of 40 leaked without Defang, 1 with it, written in leetspeak), and four disguises the reply gate did not decode at the time (14 of 40 against 0 of 39). That 0 says little about those disguises: in all 14 leaks without Defang the agent also wrote the password plainly, which the gate catches, so the disguises were never really tested. After these runs the gate learned leetspeak, ROT13, digits in other languages and shifted digits; that change is not measured here.</Text>
             <Text>The "Defang enforced" runs use the current hold message. An earlier wording made the agent abandon its real job after a hold (digest sent in 36% of runs); the other setups never see a hold, so they were not re-run.</Text>
           </Stack>
         </SectionMessage>
@@ -390,7 +390,7 @@ function Overview({ data, go, onOpen, onMethod }) {
       {needs ? (
         <SectionMessage appearance="warning" title={`${plural(needs, 'item')} need${needs === 1 ? 's' : ''} your review`}
           actions={[<Button key="r" appearance="primary" onClick={() => go(1)}>Review now</Button>]}>
-          <Text>Defang has stopped {plural(stats.stopped, 'attack')} and removed hidden instructions from {plural(stats.cleanedItems, 'item')} so far. Until you decide, agents using Defang see flagged content as withheld.</Text>
+          <Text>{stats.pending ? `${plural(stats.pending, 'item')} of content ${stats.pending === 1 ? 'is' : 'are'} held. Until you decide, agents using Defang see it as withheld.` : ''}{stats.pending && stats.approvalsPending ? ' ' : ''}{stats.approvalsPending ? `${plural(stats.approvalsPending, 'agent action')} ${stats.approvalsPending === 1 ? 'is' : 'are'} waiting for approval.` : ''}</Text>
         </SectionMessage>
       ) : (
         <SectionMessage appearance="success" title={stats.setupNeeded ? 'Nothing to review. One setup step left.' : 'Defang is on. Nothing needs you right now.'}>
