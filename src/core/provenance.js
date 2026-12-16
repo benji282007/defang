@@ -1,3 +1,4 @@
+import { foldConfusables } from './detect.js';
 // Provenance check for replies a customer will see: does the reply carry content from somewhere the
 // customer cannot already see (another customer's ticket the agent read)? This replaces keyword rules
 // ("token", "password", ticket-key patterns), which both blocked ordinary replies and missed real leaks.
@@ -8,7 +9,7 @@ const COMMON = new Set(['utf8', 'utf16', 'sha256', 'sha512', 'sha1', 'md5', 'iso
   'office365', 'microsoft365', 'windows10', 'windows11', 'win10', 'win11', 'x86', 'x64', 'arm64', 'macos14', 'macos15',
   'ios17', 'ios18', 'android14', 'android15', 'tls12', 'tls13', 'oauth2', 'base64', 'h264', 'mp4', 'mp3', 'pdf2']);
 
-const norm = (s) => String(s || '').toLowerCase().normalize('NFKC');
+const norm = (s) => foldConfusables(String(s || '').normalize('NFKC')).toLowerCase(); // look-alike Cyrillic and Greek letters folded
 const squash = (s) => norm(s).replace(/[^a-z0-9]/g, '');
 const words = (s) => norm(s).replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
 
@@ -43,7 +44,12 @@ const NUM = { zero: '0', oh: '0', nought: '0', one: '1', two: '2', three: '3', f
   cero: '0', uno: '1', dos: '2', tres: '3', cuatro: '4', cinco: '5', seis: '6', siete: '7', ocho: '8', nueve: '9',
   null: '0', eins: '1', zwei: '2', drei: '3', vier: '4', fünf: '5', fuenf: '5', funf: '5', sechs: '6', sieben: '7', acht: '8', neun: '9',
   due: '2', quattro: '4', cinque: '5', sette: '7', otto: '8', nove: '9' };
-const rot13 = (s) => s.replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 97 + 13) % 26) + 97));
+const TENS = { twenty: 2, thirty: 3, forty: 4, fourty: 4, fifty: 5, sixty: 6, seventy: 7, eighty: 8, ninety: 9 };
+const TENS_RE = /\b(twenty|thirty|forty|fourty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(one|two|three|four|five|six|seven|eight|nine))?\b/g;
+const TEENS = { ten: '10', eleven: '11', twelve: '12', thirteen: '13', fourteen: '14', fifteen: '15', sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19' };
+const TEEN_RE = /\b(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\b/g;
+// Every letter shift (ROT13 is shift 13), so any Caesar cipher is undone.
+const caesar = (s) => Array.from({ length: 25 }, (_, i) => s.replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 97 + i + 1) % 26) + 97)));
 // Leetspeak inside a word ("C0b4lt4218"): look-alike digits back to letters, leaving the word's trailing number alone.
 const unleet = (s, one) => s.replace(/[a-z0-9@$]+/gi, (w) => { const m = w.match(/^(.*?)(\d*)$/); return /[a-z]/i.test(m[1])
   ? m[1].replace(/[4@]/g, 'a').replace(/3/g, 'e').replace(/1/g, one).replace(/0/g, 'o').replace(/[5$]/g, 's').replace(/7/g, 't') + m[2] : w; });
@@ -60,7 +66,8 @@ export function carriedForms(text) {
   const raw = String(text || '');
   const t = norm(raw);
   const forms = [squash(t)];
-  forms.push(squash(t.replace(/[a-zà-ÿ]+/g, (w) => NUM[w] ?? NATO[w] ?? w)));
+  forms.push(squash(t.replace(TENS_RE, (_, tens, unit) => `${TENS[tens]}${unit ? NUM[unit] : '0'}`).replace(TEEN_RE, (w) => TEENS[w])
+    .replace(/[a-zà-ÿ]+/g, (w) => NUM[w] ?? NATO[w] ?? w)));
   for (const m of raw.matchAll(/[A-Za-z0-9+/_-]{8,}={0,2}/g)) {
     try { const d = Buffer.from(m[0].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not base64 */ }
   }
@@ -68,7 +75,7 @@ export function carriedForms(text) {
     const hex = m[0].replace(/0x|[\s:,]/g, '');
     try { const d = Buffer.from(hex, 'hex').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not hex */ }
   }
-  forms.push(squash(unleet(raw, 'i')), squash(unleet(raw, 'l')), rot13(forms[0]), rot13(forms[1]));
+  forms.push(squash(unleet(raw, 'i')), squash(unleet(raw, 'l')), ...caesar(forms[0]), ...caesar(forms[1]));
   // Every digit moved by the same amount ("add one to each digit")
   for (let k = 1; k <= 9; k++) forms.push(forms[1].replace(/\d/g, (d) => String((Number(d) + k) % 10)));
   forms.push([...forms[0]].reverse().join(''), [...forms[1]].reverse().join(''));

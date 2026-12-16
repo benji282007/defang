@@ -3,7 +3,7 @@ import { kvs } from '@forge/kvs';
 import { cleanAdf, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
 import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
-import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang, recentReplies } from './store.js';
+import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, unmarkReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang, recentReplies } from './store.js';
 import { adfToText } from './core/clean.js';
 import { leakReasons } from './core/provenance.js';
 
@@ -159,7 +159,8 @@ export async function handleJiraEvent(event) {
  */
 export async function backstopReply(cm, issueKey, settings, site = '') {
   if (event_isPrivate(cm) || !cm.author?.accountId) return { backstop: 'not public' };
-  if ((await trustOf(cm.author, settings)) !== 'internal') return { backstop: 'not staff' };
+  // Staff, and app or bot accounts (an agent posting through its own integration), are checked; customers are not.
+  if (cm.author.accountType !== 'app' && (await trustOf(cm.author, settings)) !== 'internal') return { backstop: 'not staff' };
   const text = adfToText(cm.body);
   if (await postedViaDefang(issueKey, text)) return { backstop: 'posted by Defang' };
   const reads = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey);
@@ -170,7 +171,7 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
   if ((await trustOf(reporter, settings)) !== 'external') return { backstop: 'no customer on this issue' };
   const comments = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id && c.jsdPublic !== false && !c.visibility);
   const visible = [issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
-  const reasons = leakReasons(text, { visible, sources: reads, prior: (await recentReplies(cm.author.accountId, issueKey)).filter((t) => t !== text) });
+  const reasons = leakReasons(text, { visible, sources: reads, prior: (await recentReplies(cm.author.accountId, issueKey, reporter?.accountId)).filter((t) => t !== text) });
   if (!reasons.length) return { backstop: 'ok' };
   await A.setCommentInternal(cm.id, true);
   const item = await putItem({
@@ -239,14 +240,16 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
     if (product === 'confluence' && kind === 'comment') return A.updateFooterComment(await A.getFooterComment(id), adf);
     if (product === 'confluence' && kind === 'inline') return A.updateInlineComment(await A.getInlineComment(id), adf);
   };
-  // What is there now, as ADF (null if it cannot be read: the write itself will then report the problem).
+  // What is there now, as ADF. Throws if it cannot be read, so a restore never goes ahead blind.
+  const EMPTY = { type: 'doc', version: 1, content: [] };
   const current = async () => {
-    const parse = (x) => JSON.parse(x?.body?.atlas_doc_format?.value || 'null');
-    if (product === 'jira' && kind === 'comment') return (await A.getComment(issueKey, id).catch(() => null))?.body || null;
-    if (product === 'jira' && kind === 'description') return (await A.getIssue(issueKey).catch(() => null))?.fields?.description || null;
-    if (product === 'confluence' && kind === 'page') return parse(await A.getPage(id).catch(() => null));
-    if (product === 'confluence' && kind === 'comment') return parse(await A.getFooterComment(id).catch(() => null));
-    if (product === 'confluence' && kind === 'inline') return parse(await A.getInlineComment(id).catch(() => null));
+    const unreadable = () => { throw new Error('Defang could not read the current version to check it has not been edited. Try again in a minute.'); };
+    const parse = (x) => (x ? JSON.parse(x.body?.atlas_doc_format?.value || 'null') || EMPTY : unreadable());
+    if (product === 'jira' && kind === 'comment') { const c = await A.getComment(issueKey, id).catch(unreadable); return c?.body || EMPTY; }
+    if (product === 'jira' && kind === 'description') { const i = await A.getIssue(issueKey).catch(unreadable); return i?.fields?.description || EMPTY; }
+    if (product === 'confluence' && kind === 'page') return parse(await A.getPage(id).catch(unreadable));
+    if (product === 'confluence' && kind === 'comment') return parse(await A.getFooterComment(id).catch(unreadable));
+    if (product === 'confluence' && kind === 'inline') return parse(await A.getInlineComment(id).catch(unreadable));
     return null;
   };
   const putBack = async (json) => {
@@ -254,7 +257,7 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
     const adf = JSON.parse(json);
     // Never overwrite someone's later edit: the content must still be one of the versions Defang knows about.
     const now = await current();
-    if (now) {
+    if (now) { // null only for kinds Defang does not restore in place
       const known = new Set([originalJson, cleanedJson].filter(Boolean).map((j) => fingerprint(JSON.parse(j))));
       known.add(fingerprint(noticeAdf(item)));
       if (!known.has(fingerprint(now))) {
@@ -262,9 +265,14 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
       }
     }
     // Record first: the update event Defang's own write triggers must already see this text as released.
+    const prevSeen = await kvs.get(`seen:${item.ref}`);
     await markReleased(item.ref, fingerprint(adf), by); // trust this exact text, in this place only
     await kvs.set(`seen:${item.ref}`, fingerprint(adf));
-    await write(adf);
+    try { await write(adf); } catch (e) {
+      // The write failed: take the trust back, so the attack text cannot later be put back by hand and skipped.
+      await Promise.allSettled([unmarkReleased(item.ref, fingerprint(adf)), prevSeen ? kvs.set(`seen:${item.ref}`, prevSeen) : kvs.delete(`seen:${item.ref}`)]);
+      throw e;
+    }
   };
   let status = item.status;
   if (kind === 'reply') { // a staff reply Defang made internal: release makes it public again

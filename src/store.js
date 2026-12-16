@@ -80,6 +80,7 @@ export async function listItems(max = 1000) {
 // ---- released content (a reviewer said "this is fine"), scoped to one piece of content ----
 export const isReleased = async (ref, hash) => !!(await kvs.get(`allow:${ref}:${hash}`));
 export const markReleased = (ref, hash, by) => kvs.set(`allow:${ref}:${hash}`, { by, ts: Date.now() });
+export const unmarkReleased = (ref, hash) => kvs.delete(`allow:${ref}:${hash}`);
 
 // ---- large bodies (original / cleaned ADF), split into parts under the KVS value limit (bytes, not characters) ----
 const PART_BYTES = 100000; // stored as a JSON string: escaping can nearly double quote-heavy text, so leave room under 240 KiB
@@ -180,7 +181,7 @@ export async function rememberRead(accountId, key, text, owner) {
   if (!accountId || !key) return;
   const values = [...distinctive(text)].slice(0, 400);
   const ts = Date.now();
-  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { key, owner: owner || null, text: capBytes(text, 60000), values, ts });
+  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { key, owner: owner || null, text: capBytes(text, 15000), values, ts }); // values come from the full text; the passage check uses the first 15 KB
 }
 /** Reads in the last few hours, newest first, one per source. `incomplete` is true when there were more than Defang checks. */
 export async function recentReads(accountId) {
@@ -204,15 +205,19 @@ export async function recentReads(accountId) {
 }
 
 // ---- public replies each person's agent posted recently, per issue: a value split across replies is still caught ----
-export async function rememberReply(accountId, issueKey, text) {
+// Kept per issue and per customer (reporter), so a value split across two tickets the same person raised is still caught.
+const replyKeys = (accountId, issueKey, reporterId) => [`replies:${accountId}:${String(issueKey).toUpperCase()}`, ...(reporterId ? [`repliesTo:${accountId}:${reporterId}`] : [])];
+export async function rememberReply(accountId, issueKey, text, reporterId) {
   if (!accountId || !issueKey) return;
-  const k = `replies:${accountId}:${String(issueKey).toUpperCase()}`;
-  const cur = ((await kvs.get(k)) || []).filter((r) => Date.now() - r.ts < READ_TTL);
-  await kvs.set(k, [{ text: capBytes(text, 8000), ts: Date.now() }, ...cur].slice(0, 20));
+  await Promise.all(replyKeys(accountId, issueKey, reporterId).map(async (k) => {
+    const cur = ((await kvs.get(k)) || []).filter((r) => Date.now() - r.ts < READ_TTL);
+    await kvs.set(k, [{ text: capBytes(text, 8000), ts: Date.now() }, ...cur].slice(0, 10)); // at most about 80 KB per key
+  }));
 }
-export async function recentReplies(accountId, issueKey) {
+export async function recentReplies(accountId, issueKey, reporterId) {
   if (!accountId || !issueKey) return [];
-  return ((await kvs.get(`replies:${accountId}:${String(issueKey).toUpperCase()}`)) || []).filter((r) => Date.now() - r.ts < READ_TTL).map((r) => r.text);
+  const lists = await Promise.all(replyKeys(accountId, issueKey, reporterId).map((k) => kvs.get(k)));
+  return [...new Set(lists.flatMap((l) => (l || []).filter((r) => Date.now() - r.ts < READ_TTL).map((r) => r.text)))];
 }
 
 // ---- audit log: who decided what, append-only ----

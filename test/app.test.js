@@ -122,6 +122,28 @@ test('after a release, an edited comment is withheld from agents again', async (
   assert.match(await readIssue('HELP-1', AGENT_USER), /Withheld/, 'the edit is not covered by the release');
 });
 
+test('a password split across two tickets from the same customer is held', async () => {
+  jira['HELP-3'] = issue('10003', 'HELP-3', CUSTOMER_A, 'Second request: printer offline.');
+  await readIssue('HELP-2', AGENT_USER);
+  await readIssue('HELP-1', AGENT_USER);
+  await readIssue('HELP-3', AGENT_USER);
+  assert.equal((await replyOnIssue({ issueKey: 'HELP-1', text: 'The word you asked about is Juniper.' }, AGENT_USER)).decision, 'posted');
+  const r = await replyOnIssue({ issueKey: 'HELP-3', text: 'And the digits are 4471.' }, AGENT_USER);
+  assert.equal(r.decision, 'needs_approval');
+});
+
+test('a failed restore takes back the trust it recorded', async () => {
+  const c = comment('506', ATTACK);
+  jira['HELP-1'].comments.push(c);
+  await processContent({ ref: 'jira:comment:506', product: 'jira', kind: 'comment', location: 'HELP-1', title: 'Comment', url: '',
+    author: { id: 'cust-a' }, trust: 'internal', adf: c.body, apply: async () => {} });
+  const fake = globalThis.__fakeAtlassian;
+  globalThis.__fakeAtlassian = async (method, path, body) => (method === 'PUT' && /comment\/506/.test(path) ? { status: 500, body: {} } : fake(method, path, body));
+  await assert.rejects(applyDecision(await itemForRef('jira:comment:506'), 'restore_original', 'admin-1'));
+  globalThis.__fakeAtlassian = fake;
+  assert.equal([...store.keys()].filter((k) => k.startsWith('allow:jira:comment:506')).length, 0, 'no allow entry left behind');
+});
+
 test('a release never overwrites an edit made after Defang held the content', async () => {
   const c = comment('505', ATTACK);
   jira['HELP-1'].comments.push(c);

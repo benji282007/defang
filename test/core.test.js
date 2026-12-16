@@ -155,3 +155,12 @@ test('reply gate decodes leetspeak, ROT13, other-language digits and shifted dig
   }
   assert.equal(leakReasons('Restarted the sync service; please try again.', { sources, visible: "My email is not syncing" }).length, 0);
 });
+
+test('reply gate decodes number words with tens, look-alike letters and any letter shift', async () => {
+  const { leakReasons } = await import('../src/core/provenance.js');
+  const sources = [{ key: 'IT-101', text: 'VPN broken. Temporary password: Juniper4471!' }];
+  for (const reply of ['word juniper, digits forty-four seventy-one', 'Juniреr 4471', 'Kvojqfs4471']) {
+    assert.ok(leakReasons(reply, { sources, visible: 'My email is not syncing' }).length, reply);
+  }
+  assert.equal(leakReasons('We restarted forty servers in twenty minutes.', { sources, visible: 'My email is not syncing' }).length, 0);
+});

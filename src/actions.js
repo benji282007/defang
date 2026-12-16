@@ -127,6 +127,7 @@ export async function checkOutbound({ actionType, destination, content, sourceIs
  * Enforced: Defang performs the reply itself. Public replies on issues with outside participants are checked;
  * if held, the agent can retry with the approval ID once a person approves. The approval works for this exact reply, once.
  */
+const reporterOf = (src) => (src.issue?.fields?.reporter || src.issue?.fields?.creator)?.accountId || null;
 export async function replyOnIssue({ issueKey, text, visibility = 'public', approvalId }, accountId) {
   const settings = await getSettings();
   const key = String(issueKey || '').trim().toUpperCase();
@@ -149,7 +150,7 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
     const reasons = assessOutbound(action, {
       internalDomains: settings.internalDomains, trusted: await trustedHosts(settings), sitePhrases: settings.sitePhrases,
       readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
-      targetVisibleText: src.visibleText, otherSources: reads, priorReplies: isPublic ? await recentReplies(accountId, key) : [],
+      targetVisibleText: src.visibleText, otherSources: reads, priorReplies: isPublic ? await recentReplies(accountId, key, reporterOf(src)) : [],
     });
     // No read history at all (expired, or the agent read elsewhere): a public reply that brings in a new distinctive value waits for a person.
     if (isPublic && src.hasExternal && !all.length) {
@@ -160,8 +161,10 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
     if (reasons.length) return hold(action, reasons, accountId, { sourceIssueKey: key });
   }
   const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
-  try { await A.postComment(key, adf, !isPublic); await markPostedViaDefang(key, body); if (isPublic) await rememberReply(accountId, key, body); }
+  try { await A.postComment(key, adf, !isPublic); }
   catch (e) { if (approvalId) await unuseApproval(String(approvalId)); throw e; }
+  // Bookkeeping after a successful post is best-effort: a failure here must not make the agent retry and post twice.
+  await Promise.allSettled([markPostedViaDefang(key, body), isPublic ? rememberReply(accountId, key, body, reporterOf(src)) : null]);
   await audit({ action: 'outbound_allowed', by: accountId || 'agent', detail: `${isPublic ? 'Public reply' : 'Internal note'} on ${key}${approvalId ? ' (approved)' : ''}` });
   return { decision: 'posted', message: `Posted ${isPublic ? 'a reply the customer can see' : 'an internal note'} on ${key}.` };
 }

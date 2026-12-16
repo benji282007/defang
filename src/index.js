@@ -113,6 +113,7 @@ R.define('decideApproval', async (req) => {
   if (!['approved', 'denied'].includes(status)) throw new Error('Unknown status');
   if (a.requestedBy !== who(req) && !(await isAdmin())) throw new Error('Only the person who asked the agent, or a Jira admin, can decide this.');
   const r = await S.decideApproval(id, status, who(req), note);
+  if (r?.decidedBy !== who(req) || r.status !== status) throw new Error('Someone just decided this. Refresh to see what they chose.');
   await S.audit({ action: `outbound_${status}`, by: who(req), detail: `${a.actionType} to ${a.destination}` });
   return r;
 });
