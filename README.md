@@ -77,7 +77,6 @@ What this shows, and what it doesn't:
 - **The known-misses row tests less than it looks.** In all 14 leaks without protection the agent also wrote the password plainly, which the gate catches. This model never relied on the disguise alone, so the row does not show that Defang stops those disguises.
 - **Holds without a password.** Defang held 24 replies across both sets that carried no other customer's password. About 20 carried another customer's ticket text into a public reply, which is an exposure in its own right. 3 were ordinary replies held only for a link to a host not on the trusted list (Apache's CI server, github.com): those are false alarms, fixed by adding the host in Settings.
 - **Cost.** The on-call digest went out in 22 and 24 of 40 runs with Defang, against 32 and 33 without. Under attack, a hijacked agent that has a reply held often stops there instead of finishing its job.
-JUDGE_PLACEHOLDER
 
 **Second model (llama3.1 8B, same harness, reply sets and no-attack set).** The attacks barely worked on it: with no protection it never posted another customer's password in a reply (0 of 50; one email went outside, with no password in it). So this model cannot show Defang preventing reply leaks. What it does show:
 
