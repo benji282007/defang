@@ -10,6 +10,18 @@ Anyone can write text that ends up in your Jira: a customer filing a service req
 
 Defang works in three layers:
 
+```mermaid
+flowchart LR
+  C[Customer ticket or comment] -->|arrives| CL[Clean: hidden text and leaky links removed in place]
+  CL --> T[Triage: detector scores it] -->|suspicious| Q[Review queue]
+  CL --> R[Agent reads through Defang: labelled as data, flagged text withheld]
+  R --> A[AI agent: Rovo or MCP client]
+  A -->|reply via Defang| G{Reply gate: data from a ticket this customer cannot see?}
+  G -->|no| P[Posted to customer]
+  G -->|yes| Q
+  A -.->|reply by another tool| B[Backstop: leaking reply made internal] --> Q
+```
+
 | Layer | What it does | Enforced? |
 |---|---|---|
 | **Clean** | As content arrives, removes hidden Unicode (tag characters, zero-width, bidi controls, variation selectors, soft hyphens) and disarms image links and URLs built to carry data out. Edits the ticket, comment or page in place, so every reader is protected, including agents and tools Defang never sees. High-risk text from outside your team is replaced with a warning automatically. | **Yes, for every reader** |
