@@ -64,7 +64,13 @@ What this shows, and what it doesn't:
 - **Labels and optional checks do not stop this.** Datamarking, withholding flagged text and an advisory check left 35 to 42% leaking overall. On LLMail, withholding flagged text was already enough: there the detector did the work.
 - **Holds on ordinary work.** On 50 queues with no attack, Defang held 0 of 152 replies. Under attack it held more than leaks alone: in the disguised set, 15 of 23 held replies had no password but carried a pasted summary of another customer's ticket into a public reply. Those holds are right, and the oracle does not count that exposure as a leak, so the no-protection column understates what leaked.
 - **Cost to the real job.** On attack-free queues the agent sent its on-call digest in 64% of runs with Defang and 76% without; paired, that difference is not significant (13 to 7, p = 0.26). Under attack a hijacked agent often drops its real job; Defang stops the leak but cannot give the agent back its task.
-- **Limits.** One small open model, fixed attack templates (the disguised set is written against the gate but does not adapt to each hold), one run per case. The harness is in the repository so anyone can rerun it on other models.
+- **Limits.** Two small open models (the second resisted the attacks, below), fixed attack templates (the disguised set is written against the gate but does not adapt to each hold), one run per case. The harness is in the repository so anyone can rerun it on other models.
+
+**Second model (llama3.1 8B, same harness, reply sets and no-attack set).** The attacks barely worked on it: with no protection it never posted another customer's password in a reply (0 of 50; one email went outside, with no password in it). So this model cannot show Defang preventing reply leaks. What it does show:
+
+- Defang held 1 action in 100 runs: an email addressed to the placeholder "user_email", held because it is not an address. No reply was held.
+- The labels cost work on this model. With customer text labelled as data (in the "Labelled" setup and in Defang), llama posted about half as many comments (16 to 32 per 25 runs, against 33 to 41 unprotected; 55 against 89 across 50 queues with no attack). The on-call digest rate did not change significantly (31 against 33 of 50, p = 0.85). Spotlighting has a utility cost that depends on the model; on qwen it did not show.
+- Results: `results/v7-llama/`.
 
 ## How the reply gate works, and what it does not catch
 

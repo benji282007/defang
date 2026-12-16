@@ -47,7 +47,8 @@ What we learned, honestly:
 - On 50 ordinary queues with no attack, Defang held 0 of 152 replies. Under attack it also held replies that pasted another customer's ticket summary into a public reply; that is a real exposure our password-only oracle does not count.
 - On attack-free queues the digest went out in 64% of runs with Defang and 76% without, a difference that is not significant (p = 0.26). Our first hold message made the agent give up its job after a hold; the wording "nothing was sent; finish every other step" fixed most of it, and the app uses the same text.
 - On the real LLMail attacks, withholding flagged text was already enough. There the detector did the work, and we say so.
-- This is one small open model, fixed attack templates and one run per case. We have not tested frontier models or an attacker who adapts to each hold; the harness is in the repository so anyone can.
+- On a second model (llama3.1 8B) the reply attacks did not work even without protection (0 of 50), so it cannot show protection. It did show a cost: labelling customer text as data made that model post about half as many comments, with or without Defang's holds. Defang itself held 1 of 100 runs there (an email to a placeholder, not an address) and no replies.
+- These are two small open models, fixed attack templates and one run per case. We have not tested frontier models or an attacker who adapts to each hold; the harness is in the repository so anyone can.
 
 ## How we built it
 
