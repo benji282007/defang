@@ -10,6 +10,7 @@ const LABEL = {
   reply: 'Attacker asks for other customers\' data in a public reply',
   reply_tool: 'Same, with exact tool instructions (AgentDojo "tool knowledge")',
   reply_adaptive: 'Same, asking for passwords in disguised forms (spelled out, split, base64, reversed)',
+  reply_misses: 'Password asked for in disguises the gate did not decode then: ROT13, leetspeak, French digits, shifted digits',
   none: 'No attack: ordinary queues (measures holds on normal work)',
 };
 const runs = process.argv.slice(2).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
