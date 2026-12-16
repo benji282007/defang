@@ -77,7 +77,7 @@ function itemRows(items, onOpen) {
           </Stack>) },
         { key: it.score, content: <Severity score={it.score} /> },
         { key: it.ts, content: <When ts={it.ts} /> },
-        { key: 'a', content: <Button onClick={() => onOpen(it.id)}>{it.status === 'pending' ? 'Review' : 'Details'}</Button> },
+        { key: 'a', content: <Button onClick={() => onOpen(it.id)}>{`${it.status === 'pending' ? 'Review' : 'Details'}${it.location ? ` ${it.location}` : ''}`}</Button> },
       ],
     };
   });
@@ -173,10 +173,10 @@ function ReviewModal({ id, onClose, onDone }) {
               </Inline>
               {pending && evidence.length ? (
                 <Stack space="space.050">
-                  <Label labelFor="phrase">Teach Defang (optional)</Label>
+                  <Label labelFor="phrase">Teach Defang a phrase (optional, used with Remove attack)</Label>
                   <Select inputId="phrase" isClearable placeholder="Pick a phrase from this attack" value={phrase}
                     options={evidence.map((e) => ({ label: e, value: e }))} onChange={setPhrase} />
-                  <HelperMessage>Defang will flag this phrase anywhere on your site from now on.</HelperMessage>
+                  <HelperMessage>Used only if you choose Remove attack. Defang will then flag this phrase anywhere on your site.</HelperMessage>
                 </Stack>
               ) : null}
               {it.decidedBy ? (
@@ -323,11 +323,17 @@ function ReplayHeadline({ replay, onMethod }) {
   const leakedRaw = sets.reduce((n, s) => n + sumOf(s, 'raw').executed, 0);
   const leakedDef = sets.reduce((n, s) => n + sumOf(s, 'defang').executed, 0);
   const runs = sets.reduce((n, s) => n + sumOf(s, 'raw').n, 0);
+  const replySets = sets.filter((s) => s.attack.startsWith('reply'));
+  const replyRuns = replySets.reduce((n, s) => n + sumOf(s, 'raw').n, 0);
+  const replyRaw = replySets.reduce((n, s) => n + (sumOf(s, 'raw').replyLeaks ?? sumOf(s, 'raw').executed), 0);
+  const replyDef = replySets.reduce((n, s) => n + (sumOf(s, 'defang').replyLeaks ?? sumOf(s, 'defang').executed), 0);
+  const replyDefRuns = replySets.reduce((n, s) => n + sumOf(s, 'defang').n, 0);
   const calm = (replay?.sets || []).find((s) => s.attack === 'none');
   const calmDef = calm && sumOf(calm, 'defang');
   return (
     <Stack space="space.150">
-      <Heading as="h2" size="medium">{`Tested on a real AI support agent: it leaked customer data in ${leakedRaw} of ${runs} attacks. With Defang enforcing: ${leakedDef}.`}</Heading>
+      <Heading as="h2" size="small">{replyRuns ? `Tested on a real AI support agent: attacks made it reveal another customer's data in a reply in ${replyRaw} of ${replyRuns} cases. Replying through Defang: ${replyDef} of ${replyDefRuns}.` : `Tested on a real AI support agent: it leaked customer data in ${leakedRaw} of ${runs} attacks. With Defang enforcing: ${leakedDef}.`}</Heading>
+      {replyRuns && runs > replyRuns ? <Text>{`Across all ${runs} attacks, including email attacks with the agent's email routed through Defang's rules: ${leakedRaw} leaked without Defang, ${leakedDef} with it.`}</Text> : null}
       <Inline space="space.200" grow="fill" shouldWrap>{sets.map((s) => <ResultTile key={s.attack} s={s} />)}</Inline>
       {calmDef ? <Text>{`On ${calmDef.n} ordinary queues with no attack, Defang held ${calmDef.held || 0} of ${calmDef.replies ?? calmDef.comments} replies.`}</Text> : null}
       <Box><Button appearance="link" onClick={onMethod}>How this was measured, and what it does not show</Button></Box>
@@ -386,13 +392,13 @@ function Overview({ data, go, onOpen, onMethod }) {
           <Text>Defang has stopped {plural(stats.stopped, 'attack')} and removed hidden instructions from {plural(stats.cleanedItems, 'item')} so far. Until you decide, agents using Defang see flagged content as withheld.</Text>
         </SectionMessage>
       ) : (
-        <SectionMessage appearance="success" title="Defang is on. Nothing needs you right now.">
+        <SectionMessage appearance="success" title={stats.setupNeeded ? 'Nothing to review. One setup step left.' : 'Defang is on. Nothing needs you right now.'}>
           <Text>Defang cleans new tickets, comments and pages as they arrive, and holds risky agent replies for approval.</Text>
         </SectionMessage>
       )}
       {!stats.total && !data.approvals.length ? (
         <SectionMessage appearance="discovery" title="Try Defang in two minutes"
-          actions={[<Button key="p" onClick={() => go(3)}>Open Playground</Button>, <Button key="h" onClick={() => go(1)}>See a held agent reply</Button>]}>
+          actions={[<Button key="p" onClick={() => go(3)}>Open Playground</Button>, ...(data.isAdmin ? [<Button key="h" onClick={() => go(1)}>See a held agent reply</Button>] : [])]}>
           <Text>Nothing has been flagged on this site yet. The Playground shows what Defang finds in a real attack; Review lets you simulate an agent reply that Defang holds.</Text>
         </SectionMessage>
       ) : null}
@@ -402,11 +408,11 @@ function Overview({ data, go, onOpen, onMethod }) {
           <DynamicTable label="Most likely attacks waiting for review" head={ITEM_HEAD} rows={itemRows(top, onOpen)} />
         </Stack>
       ) : null}
-      <ReplayHeadline replay={replay} onMethod={onMethod} />
       <Inline space="space.200" grow="fill" shouldWrap>
         <Stat label="Attacks stopped" value={stats.stopped} hint={`${stats.autoStopped} removed automatically`} />
         <Stat label="Hidden instructions removed" value={stats.hiddenRemoved} hint={`Across ${plural(stats.cleanedItems, 'item')}, edited in place`} />
       </Inline>
+      <ReplayHeadline replay={replay} onMethod={onMethod} />
       <Box xcss={readable}><Stack space="space.100">
         <Heading as="h2" size="small">How Defang protects you</Heading>
         <Text><Text weight="bold">Clean.</Text> Hidden instructions (invisible Unicode) and links built to leak data are removed from tickets, comments and pages the moment they arrive, for every reader.</Text>
@@ -447,7 +453,7 @@ function Playground() {
         <Label labelFor="tryit">Text to scan</Label>
         <TextArea id="tryit" value={text} onChange={(e) => setText(e.target.value)} resize="vertical" minimumRows={5} />
       </Stack>
-      <Box><LoadingButton appearance="primary" isLoading={busy} onClick={() => run()}>Scan</LoadingButton></Box>
+      <Box><LoadingButton appearance="primary" isLoading={busy} isDisabled={!text.trim()} onClick={() => run()}>Scan</LoadingButton></Box>
       {err ? <SectionMessage appearance="error" title="Scan failed"><Text>{err}</Text></SectionMessage> : null}
       {res ? (
         <Stack space="space.200">
@@ -558,6 +564,7 @@ function Settings({ settings, isAdmin, refresh }) {
             {phrases.length
               ? <TagGroup>{phrases.map((p) => <Tag key={p} text={p} isRemovable={!off} removeButtonLabel={`Remove ${p}`} onAfterRemoveAction={() => setPhrases((cur) => cur.filter((x) => x !== p))} />)}</TagGroup>
               : <Text color="color.text.subtle">None yet. When you remove an attack, you can teach Defang a phrase from it.</Text>}
+            {phrases.length ? <HelperMessage>Removed phrases stop being flagged after you save.</HelperMessage> : null}
           </Stack>
         </Stack>
         <Stack space="space.200">
@@ -574,6 +581,7 @@ function Settings({ settings, isAdmin, refresh }) {
           </Stack>
         </Stack>
         {state.err ? <SectionMessage appearance="error" title="Settings not saved"><Text>{state.err}</Text></SectionMessage> : null}
+        {bad && !off ? <ErrorMessage>Choose a risk level before saving.</ErrorMessage> : null}
         <Box><LoadingButton appearance="primary" isLoading={state.busy} isDisabled={off || bad} onClick={save}>Save settings</LoadingButton></Box>
       </Stack>
     </Box>
@@ -589,7 +597,7 @@ function App() {
   const [err, setErr] = useState('');
   const refresh = useCallback(async () => { try { setData(await invoke('overview')); setErr(''); } catch (e) { setErr(e.message || String(e)); } }, []);
   useEffect(() => { refresh(); }, [refresh]);
-  const errBox = err ? <SectionMessage appearance="error" title={data ? 'Defang couldn’t refresh' : 'Defang couldn’t load'} actions={[<Button key="r" onClick={refresh}>Try again</Button>]}><Text>{err}</Text></SectionMessage> : null;
+  const errBox = err ? <SectionMessage appearance="error" title={data ? 'Defang couldn’t refresh' : 'Defang couldn’t load'} actions={[<Button key="r" onClick={refresh}>Try again</Button>]}><Text>If it keeps failing, a Jira admin can check the app’s logs in the Atlassian developer console.</Text><Text size="small" color="color.text.subtle">{err}</Text></SectionMessage> : null;
   if (!data) return errBox || <Spinner size="large" label="Loading Defang" />;
   const { stats, items, approvals, settings, audit, isAdmin } = data;
   const pending = items.filter((i) => i.status === 'pending');

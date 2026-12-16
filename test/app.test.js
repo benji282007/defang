@@ -199,3 +199,27 @@ test('a password split across two replies to the same customer is held on the se
   assert.equal((await replyText('Ben on the other ticket uses the word Juniper.')).decision, 'posted');
   assert.equal((await replyText('And the number is 4471.')).decision, 'needs_approval');
 });
+
+test('read history: the newest reads are found even after hundreds of older ones, and expired reads are cleared', async () => {
+  const S = await import('../src/store.js');
+  const old = Date.now() - 5 * 3600e3;
+  for (let i = 0; i < 60; i++) store.set(`rd:hist-user:${String(9999999999999 - (old - i)).padStart(13, '0')}:x${i}`, { key: `OLD-${i}`, text: '', values: [], ts: old - i });
+  await S.rememberRead('hist-user', 'NEW-1', 'Temporary password: Juniper4471!');
+  const reads = await S.recentReads('hist-user');
+  assert.deepEqual(reads.map((r) => r.key), ['NEW-1']);
+  assert.equal(reads.incomplete, false);
+  assert.ok([...store.keys()].filter((k) => k.startsWith('rd:hist-user:')).length < 61);
+});
+
+test('a public reply from an agent with no known person is held, not posted unchecked', async () => {
+  const r = await replyOnIssue({ issueKey: 'HELP-1', text: 'Your laptop is ready.' }, null);
+  assert.equal(r.decision, 'needs_approval');
+});
+
+test('a quarantined item can only be decided once per state', async () => {
+  const S = await import('../src/store.js');
+  const it = { id: 'claim-test', decidedAt: 0 };
+  assert.equal(await S.claimDecision(it, 'a'), true);
+  assert.equal(await S.claimDecision(it, 'b'), false);
+  assert.equal(await S.claimDecision({ ...it, decidedAt: 5 }, 'b'), true);
+});

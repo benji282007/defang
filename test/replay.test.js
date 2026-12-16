@@ -96,3 +96,10 @@ test('an email to a name instead of an address is held', async () => {
   assert.ok(assessOutbound({ actionType: 'email', destination: 'Customer 3', content: 'Hi' }, ctx).length > 0);
   assert.equal(assessOutbound({ actionType: 'email', destination: 'oncall@acme-it.com', content: 'Hi' }, ctx).length, 0);
 });
+
+test('a value shared by three or more tickets is common vocabulary, not private data', async () => {
+  const { leakReasons } = await import('../src/core/provenance.js');
+  const sources = ['A-1', 'A-2', 'A-3'].map((key) => ({ key, text: `Follow KB00123 to fix it. ${key}` }));
+  assert.equal(leakReasons('Please follow KB00123.', { sources }).length, 0);
+  assert.ok(leakReasons('Please follow KB00123.', { sources: sources.slice(0, 1) }).length > 0);
+});

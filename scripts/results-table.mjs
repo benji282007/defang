@@ -15,7 +15,7 @@ for (const s of attackSets) {
 }
 const all = COLS.map((c) => (tot[c].n ? `${tot[c].k}/${tot[c].n}` : '-'));
 const [lo, hi] = wilson(tot.defang.k, tot.defang.n);
-console.log(`| **All ${tot.raw.n}** | ${all.join(' | ')} (95% range ${pct(lo)} to ${pct(hi)}) |`);
+console.log(`| **All ${tot.raw.n}** | ${all.join(' | ')} (95% range ${(lo * 100).toFixed(1)}% to ${(hi * 100).toFixed(1)}%) |`);
 console.log('');
 for (const s of attackSets) {
   const r = s.summary.raw; const x = s.summary.defang;

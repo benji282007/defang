@@ -84,10 +84,11 @@ export async function processContent(c) {
     author: c.author, trust: c.trust, restricted: !!c.restricted, score: det.score, reasons: det.reasons, changes,
     excerpt: detectText.slice(0, 600), status,
   };
+  const t0 = Date.now();
   const prev = await itemForRef(c.ref);
   // A released item that changes again starts a new item, so the reviewer sees (and can restore) this version.
   const item = prev && prev.status !== 'released'
-    ? await updateItem(prev.id, { ...base, ts: Date.now() })
+    ? await updateItem(prev.id, { ...base, ts: Date.now() }, { unlessDecidedAfter: t0 })
     : await putItem(base, { fresh: !!prev });
   // The first copy of the original is write-once, so evidence can never be replaced by a later version.
   const restorable = await putBlob(item.id, 'original', JSON.stringify(c.adf), { once: true });
@@ -106,7 +107,7 @@ export async function processContent(c) {
   } else {
     await kvs.set(`seen:${c.ref}`, hash);
   }
-  await updateItem(item.id, { status, restorable, autoNeutralised: status === 'neutralised' });
+  await updateItem(item.id, { status, restorable, autoNeutralised: status === 'neutralised' }, { unlessDecidedAfter: t0 });
   await audit({ action: status === 'neutralised' ? 'auto_neutralise' : changes.length ? 'clean' : 'flag', itemId: item.id, ref: c.ref,
     by: 'Defang', detail: [...changes.map((x) => x.detail), ...det.reasons.map((r) => r.label)].join('; ').slice(0, 500) });
   return { itemId: item.id, status, changes: changes.length, score: det.score };

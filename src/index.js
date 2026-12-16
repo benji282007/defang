@@ -101,6 +101,7 @@ R.define('decide', async (req) => {
   if (!it) throw new Error('Item not found');
   if (!(await canDecide(it))) throw new Error('Only Jira admins or the project\'s admins can decide quarantined items.');
   if (!['release', 'neutralise', 'delete', 'restore_original'].includes(decision)) throw new Error('Unknown decision');
+  if (!(await S.claimDecision(it, who(req)))) throw new Error('Someone just decided this item. Refresh to see what they chose.');
   return applyDecision(it, decision, who(req), { learnPhrase, mayLearn: await isAdmin() }); // only site admins add site-wide rules
 });
 

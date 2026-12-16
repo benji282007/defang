@@ -133,19 +133,24 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
   const isPublic = String(visibility).toLowerCase() !== 'internal';
   const src = await issueParts(key, settings);
   const action = { actionType: isPublic ? 'reply' : 'comment', destination: `${key} (${isPublic ? 'visible to the customer' : 'internal note'})`, content: body, issueKey: key };
+  if (isPublic && !accountId && !approvalId) {
+    return hold(action, ['Defang could not tell which person this agent works for, so it cannot check what the agent read'], accountId, { sourceIssueKey: key });
+  }
   if (approvalId) {
     const ok = await useApproval(String(approvalId), actionHash(action), accountId);
     if (!ok) return { decision: 'refused', message: 'That approval is missing, not approved yet, already used, for different text, or for someone else. Nothing was posted.' };
   } else {
     // Provenance: what else this person's agent read recently, plus any other issue the reply names.
-    const reads = (await recentReads(accountId)).filter((r) => r.key !== key);
-    const named = [...new Set(body.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) || [])].filter((k) => k !== key && !reads.some((r) => r.key === k)).slice(0, 5);
+    const all = await recentReads(accountId);
+    const reads = all.filter((r) => r.key !== key);
+    const named = [...new Set(body.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) || [])].filter((k) => k !== key && !reads.some((r) => r.key === k)).slice(0, 2);
     for (const k of named) { try { reads.push({ key: k, text: (await issueParts(k, settings)).allText }); } catch { /* not an issue, or not visible */ } }
     const reasons = assessOutbound(action, {
       internalDomains: settings.internalDomains, trusted: await trustedHosts(settings), sitePhrases: settings.sitePhrases,
       readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
       targetVisibleText: src.visibleText, otherSources: reads, priorReplies: isPublic ? await recentReplies(accountId, key) : [],
     });
+    if (isPublic && src.hasExternal && all.incomplete) reasons.push('This agent read more sources in the last few hours than Defang can check, so a person should look');
     if (reasons.length) return hold(action, reasons, accountId, { sourceIssueKey: key });
   }
   const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
@@ -157,7 +162,7 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
 
 export async function approvalStatus(id, accountId) {
   const a = await getApproval(id);
-  if (!a || (a.requestedBy && a.requestedBy !== accountId)) return { status: 'unknown', message: 'No approval with that ID for you.' };
+  if (!a || !a.requestedBy || a.requestedBy !== accountId) return { status: 'unknown', message: 'No approval with that ID for you.' };
   return { status: a.used ? 'used' : a.status, decidedBy: a.decidedBy || null, note: a.note || '',
     message: a.used ? 'This approval has already been used.'
       : a.status === 'approved' ? 'Approved by a person, for this exact action, once.'

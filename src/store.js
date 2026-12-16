@@ -46,9 +46,15 @@ export async function putItem(item, { fresh = false } = {}) {
   return full;
 }
 export const getItem = (id) => kvs.get(`item:${id}`);
-export async function updateItem(id, patch) {
+/** One decision per item state: a second click, or a second reviewer at the same moment, is refused. */
+export async function claimDecision(item, by) {
+  try { await kvs.set(`choice:${item.id}:${item.decidedAt || 0}`, by || 'unknown', { keyPolicy: 'FAIL_IF_EXISTS' }); return true; } catch { return false; }
+}
+export async function updateItem(id, patch, { unlessDecidedAfter } = {}) {
   const cur = await getItem(id);
   if (!cur) return null;
+  // An event that started before a reviewer decided must not put the item back to its old status.
+  if (unlessDecidedAfter && cur.decidedAt && cur.decidedAt > unlessDecidedAfter && 'status' in patch) { const { status, ...rest } = patch; patch = rest; }
   const next = { ...cur, ...patch };
   await kvs.set(`item:${id}`, next);
   return next;
@@ -166,22 +172,33 @@ export const postedViaDefang = async (issueKey, t) => !!(await kvs.get(postedKey
 // full text when it is read; the stored text (for copied-passage checks) is capped by bytes to stay under KVS limits.
 const READ_TTL = 4 * 3600e3;
 const capBytes = (t, max) => { let s = String(t || ''); while (Buffer.byteLength(s) > max) s = s.slice(0, Math.floor(s.length * 0.9)); return s; };
+// Keys sort newest first (inverted timestamp), so a scan stops at the first expired read and deletes what it passes.
+const READ_CAP = 500;
 export async function rememberRead(accountId, key, text) {
   if (!accountId || !key) return;
   const values = [...distinctive(text)].slice(0, 400);
-  await kvs.set(`read:${accountId}:${sha(key)}`, { key, text: capBytes(text, 60000), values, ts: Date.now() });
+  const ts = Date.now();
+  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { key, text: capBytes(text, 60000), values, ts });
 }
+/** Reads in the last few hours, newest first, one per source. `incomplete` is true when there were more than Defang checks. */
 export async function recentReads(accountId) {
-  if (!accountId) return [];
-  const out = []; let cursor;
-  do {
-    let q = kvs.query().where('key', WhereConditions.beginsWith(`read:${accountId}:`)).limit(100);
+  const out = [];
+  if (!accountId) return Object.assign(out, { incomplete: true });
+  const seen = new Set(); const expired = []; let cursor; let incomplete = false;
+  scan: do {
+    let q = kvs.query().where('key', WhereConditions.beginsWith(`rd:${accountId}:`)).limit(100);
     if (cursor) q = q.cursor(cursor);
     const r = await q.getMany();
-    out.push(...r.results.map((x) => x.value));
+    for (const x of r.results) {
+      if (Date.now() - x.value.ts >= READ_TTL) { expired.push(x.key); if (expired.length >= 50) break scan; continue; }
+      if (seen.has(x.value.key)) { expired.push(x.key); continue; } // an older read of the same source
+      seen.add(x.value.key); out.push(x.value);
+      if (out.length >= READ_CAP) { incomplete = !!(r.nextCursor || x !== r.results[r.results.length - 1]); break scan; }
+    }
     cursor = r.nextCursor;
-  } while (cursor && out.length < 500);
-  return out.filter((r) => Date.now() - r.ts < READ_TTL).sort((x, y) => y.ts - x.ts);
+  } while (cursor);
+  await Promise.allSettled(expired.slice(0, 50).map((k) => kvs.delete(k)));
+  return Object.assign(out, { incomplete });
 }
 
 // ---- public replies each person's agent posted recently, per issue: a value split across replies is still caught ----

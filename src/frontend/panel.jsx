@@ -22,6 +22,7 @@ function Panel() {
   const [err, setErr] = useState('');
   useEffect(() => { if (key) invoke('issueStatus', { issueKey: key }).then(setD).catch((e) => setErr(e.message || String(e))); }, [key]);
   if (err) return <SectionMessage appearance="error" title="Defang couldn’t check this issue"><Text>{err}</Text></SectionMessage>;
+  if (!key) return <Text>Open an issue to see Defang’s check.</Text>;
   if (!d) return <Spinner label="Checking this issue" />;
   const url = consoleUrl(ctx);
   if (!d.items.length && !d.seen) {

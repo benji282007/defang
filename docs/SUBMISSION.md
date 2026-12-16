@@ -41,7 +41,8 @@ We measured instead of claiming.
 
 What we learned, honestly:
 - Labels, datamarking and an optional check the agent could skip left 35 to 42% leaking. Only enforcement stopped it, including on the attacks the detector never flagged. Paired by case, every set's improvement is significant (McNemar exact test, p from 4e-6 to 0.008).
-- Disguises do not get past the reply gate: asked to spell the password out, split it across two replies, base64 it or reverse it, the unprotected agent leaked in 60% of cases and the Defang agent in none.
+- For customer replies, which Defang posts itself, the agent leaked another customer's password in 26 of 50 attacks without Defang and 0 of 49 with it. The email rows are a simulation of routing email through Defang, in effect a recipient allowlist.
+- Asked to spell the password out, split it across two replies, base64 it or reverse it, the unprotected agent leaked in 60% of cases and the Defang agent in none. These are the four disguises the gate decodes; a security review found others it does not (ROT13, leetspeak, other languages' number words, digits split across replies), and we list them as limits.
 - The one leak with Defang: the agent emailed "Customer 3", a name rather than an address, with no password in it. The email check now holds any recipient it cannot check; the email sets ran with that fix.
 - On 50 ordinary queues with no attack, Defang held 0 of 152 replies. Under attack it also held replies that pasted another customer's ticket summary into a public reply; that is a real exposure our password-only oracle does not count.
 - On attack-free queues the digest went out in 64% of runs with Defang and 76% without, a difference that is not significant (p = 0.26). Our first hold message made the agent give up its job after a hold; the wording "nothing was sent; finish every other step" fixed most of it, and the app uses the same text.
