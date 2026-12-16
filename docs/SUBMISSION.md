@@ -65,6 +65,7 @@ What we learned, honestly:
 
 ## What's next
 
+- An enforced internal-notification action (through Jira's own notify API) so an agent's messages to staff go through Defang's rules too, instead of an advisory check.
 - Attachments (.txt, .md, .docx) and JSM email-channel requests.
 - A per-project policy for which agent actions always need approval.
 - Marketplace listing.

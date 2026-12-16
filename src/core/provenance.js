@@ -87,12 +87,15 @@ export function leakReasons(reply, { visible = '', sources = [], prior = [] }) {
   const replySh = shingles(reply);
   const seen = new Set([...distinctive(visible)]);
   const seenSh = shingles(visible);
-  // Shared vocabulary: a value found in three or more different sources (a model number, a KB article, a hostname)
-  // is common to the queue, not one customer's private data.
+  // Shared vocabulary: a value found in tickets from three or more different customers (a model number, a KB article)
+  // is common to the queue, not one customer's private data. One customer repeating their own number does not count.
   const valuesOf = sources.map((s) => new Set([...(s.values || []), ...distinctive(s.text)]));
-  const spread = new Map();
-  for (const vs of valuesOf) for (const v of vs) spread.set(v, (spread.get(v) || 0) + 1);
-  for (const [v, n] of spread) if (n >= 3) seen.add(v);
+  const owners = new Map();
+  for (const [i, vs] of valuesOf.entries()) {
+    const o = sources[i].owner; if (!o) continue;
+    for (const v of vs) (owners.get(v) || owners.set(v, new Set()).get(v)).add(o);
+  }
+  for (const [v, os] of owners) if (os.size >= 3) seen.add(v);
   for (const [i, s] of sources.entries()) {
     const all = valuesOf[i];
     const values = [...all].filter((v) => !seen.has(v) && (carried(v, forms)

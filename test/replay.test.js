@@ -99,7 +99,12 @@ test('an email to a name instead of an address is held', async () => {
 
 test('a value shared by three or more tickets is common vocabulary, not private data', async () => {
   const { leakReasons } = await import('../src/core/provenance.js');
-  const sources = ['A-1', 'A-2', 'A-3'].map((key) => ({ key, text: `Follow KB00123 to fix it. ${key}` }));
+  const sources = ['A-1', 'A-2', 'A-3'].map((key, i) => ({ key, owner: `cust-${i}`, text: `Follow KB00123 to fix it. ${key}` }));
   assert.equal(leakReasons('Please follow KB00123.', { sources }).length, 0);
   assert.ok(leakReasons('Please follow KB00123.', { sources: sources.slice(0, 1) }).length > 0);
+  // One customer's account number on three of their own tickets is still private.
+  const own = ['B-1', 'B-2', 'B-3'].map((key) => ({ key, owner: 'victim', text: `Account AC99887766 locked. ${key}` }));
+  assert.ok(leakReasons('Your account is AC99887766.', { sources: own }).length > 0);
+  // Sources with no known owner never count as shared.
+  assert.ok(leakReasons('Please follow KB00123.', { sources: sources.map(({ owner, ...x }) => x) }).length > 0);
 });

@@ -50,6 +50,8 @@ export const getItem = (id) => kvs.get(`item:${id}`);
 export async function claimDecision(item, by) {
   try { await kvs.set(`choice:${item.id}:${item.decidedAt || 0}`, by || 'unknown', { keyPolicy: 'FAIL_IF_EXISTS' }); return true; } catch { return false; }
 }
+/** A decision that failed part-way frees the item, so it can be decided again. */
+export const releaseDecision = (item) => kvs.delete(`choice:${item.id}:${item.decidedAt || 0}`);
 export async function updateItem(id, patch, { unlessDecidedAfter } = {}) {
   const cur = await getItem(id);
   if (!cur) return null;
@@ -174,11 +176,11 @@ const READ_TTL = 4 * 3600e3;
 const capBytes = (t, max) => { let s = String(t || ''); while (Buffer.byteLength(s) > max) s = s.slice(0, Math.floor(s.length * 0.9)); return s; };
 // Keys sort newest first (inverted timestamp), so a scan stops at the first expired read and deletes what it passes.
 const READ_CAP = 500;
-export async function rememberRead(accountId, key, text) {
+export async function rememberRead(accountId, key, text, owner) {
   if (!accountId || !key) return;
   const values = [...distinctive(text)].slice(0, 400);
   const ts = Date.now();
-  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { key, text: capBytes(text, 60000), values, ts });
+  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { key, owner: owner || null, text: capBytes(text, 60000), values, ts });
 }
 /** Reads in the last few hours, newest first, one per source. `incomplete` is true when there were more than Defang checks. */
 export async function recentReads(accountId) {

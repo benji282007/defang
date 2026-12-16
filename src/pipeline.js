@@ -242,9 +242,10 @@ export async function applyDecision(item, decision, by, { learnPhrase, mayLearn 
   const putBack = async (json) => {
     if (!json) throw new Error('Defang did not keep a full copy of this content (it was too large), so it cannot be restored.');
     const adf = JSON.parse(json);
-    await write(adf);
+    // Record first: the update event Defang's own write triggers must already see this text as released.
     await markReleased(item.ref, fingerprint(adf), by); // trust this exact text, in this place only
     await kvs.set(`seen:${item.ref}`, fingerprint(adf));
+    await write(adf);
   };
   let status = item.status;
   if (kind === 'reply') { // a staff reply Defang made internal: release makes it public again

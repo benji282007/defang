@@ -2,6 +2,7 @@
 import { cleanAdf, cleanText, adfToText, adfDetectText } from './core/clean.js';
 import { detect } from './core/detect.js';
 import { spotlight, AGENT_RULES } from './core/spotlight.js';
+import { distinctive } from './core/provenance.js';
 import { assessOutbound, HOLD_NOTE } from './core/outbound.js';
 import * as A from './atlassian.js';
 import { getSettings, itemForRef, putApproval, getApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads, markPostedViaDefang, rememberReply, recentReplies } from './store.js';
@@ -56,7 +57,7 @@ async function issueParts(issueKey, settings) {
 export async function readIssue(issueKey, accountId) {
   const settings = await getSettings();
   const { issue, parts, allText, skipped } = await issueParts(issueKey, settings);
-  await rememberRead(accountId, issueKey, allText);
+  await rememberRead(accountId, issueKey, allText, (issue.fields.reporter || issue.fields.creator)?.accountId);
   const withheld = parts.filter((p) => p.flagged).length;
   return [
     `DEFANG SAFE READ of ${issueKey} (${issue.fields.issuetype?.name || 'issue'}, status ${issue.fields.status?.name || '?'})`,
@@ -150,6 +151,11 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
       readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
       targetVisibleText: src.visibleText, otherSources: reads, priorReplies: isPublic ? await recentReplies(accountId, key) : [],
     });
+    // No read history at all (expired, or the agent read elsewhere): a public reply that brings in a new distinctive value waits for a person.
+    if (isPublic && src.hasExternal && !all.length) {
+      const known = distinctive(src.visibleText);
+      if ([...distinctive(body)].some((v) => !known.has(v))) reasons.push('Defang has no record of what this agent read, and the reply contains a value this customer has not seen');
+    }
     if (isPublic && src.hasExternal && all.incomplete) reasons.push('This agent read more sources in the last few hours than Defang can check, so a person should look');
     if (reasons.length) return hold(action, reasons, accountId, { sourceIssueKey: key });
   }

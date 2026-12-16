@@ -223,3 +223,17 @@ test('a quarantined item can only be decided once per state', async () => {
   assert.equal(await S.claimDecision(it, 'b'), false);
   assert.equal(await S.claimDecision({ ...it, decidedAt: 5 }, 'b'), true);
 });
+
+test('with no record of what the agent read, a public reply that brings a new value to a customer waits for a person', async () => {
+  const r = await replyOnIssue({ issueKey: 'HELP-1', text: 'Your temporary password is Juniper4471!' }, 'fresh-agent');
+  assert.equal(r.decision, 'needs_approval');
+  assert.equal((await replyOnIssue({ issueKey: 'HELP-1', text: 'Your laptop is ready to collect.' }, 'fresh-agent')).decision, 'posted');
+});
+
+test('a decision that fails part-way frees the item to be decided again', async () => {
+  const S = await import('../src/store.js');
+  const it = { id: 'fail-test', decidedAt: 0 };
+  assert.equal(await S.claimDecision(it, 'a'), true);
+  await S.releaseDecision(it);
+  assert.equal(await S.claimDecision(it, 'a'), true);
+});

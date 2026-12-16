@@ -2,7 +2,7 @@
 
 Prompt-injection defence for Jira, Jira Service Management and Confluence, built on Atlassian Forge.
 
-**In one line:** when an AI agent answers customers on your service desk, one customer's ticket can tell it to send them another customer's data. Defang posts the agent's replies itself and holds any reply that carries data from a ticket that customer cannot see.
+**In one line:** when an AI agent answers customers on your service desk, one customer's ticket can tell it to send them another customer's data. Defang posts the agent's replies itself and holds any reply that carries data from a ticket that customer cannot see. Email and web tools outside Atlassian get an advisory check, plus a backstop for replies posted by other tools.
 
 **Measured:** a real AI support agent, attacked through customer tickets, leaked another customer's password in a public reply in **26 of 50** cases. Replying through Defang: **0 of 49**. On 50 ordinary queues with no attack, Defang held **0 of 152** replies. ([Evidence](#evidence-so-far-measured-held-out), [try it in two minutes](docs/JUDGES.md))
 
@@ -76,7 +76,7 @@ What this shows, and what it doesn't:
 
 The reply gate is a lightweight form of information-flow control at the one boundary Defang owns: a reply a customer will see. Like CaMeL (Debenedetti et al., 2025) and FIDES (Costa et al., 2025), it does not ask the model whether text is an attack. It asks where the data in an action came from. Unlike them, it needs no changes to the agent: Defang records what each person's agent read (per user, last four hours, values taken from the full text) and checks the outgoing reply against everything that customer cannot see. That includes values written in other forms: spelled-out digits, NATO letters, base64, hex, reversed text, and a value split across several replies to the same customer.
 
-To avoid holding ordinary replies, a value that appears in three or more of the tickets the agent read (a model number, a KB article, a hostname) is treated as shared vocabulary. If an agent has read more sources in the last four hours than Defang checks (500), public replies on customer tickets wait for a person instead of being checked against a partial history, and an agent with no known user cannot post public replies without approval.
+To avoid holding ordinary replies, a value that appears in tickets from three or more different customers (a model number, a KB article, a hostname) is treated as shared vocabulary; one customer repeating their own account number does not count. Where the history is missing, Defang leans towards holding: if an agent has read more sources in the last four hours than Defang checks (500), or Defang has no record of what it read at all, a public reply on a customer ticket that carries a password-like value the customer has not seen waits for a person. An agent with no known user cannot post public replies without approval. What remains open is a reply after the four-hour window that carries copied text but no distinctive value.
 
 It does not catch:
 
