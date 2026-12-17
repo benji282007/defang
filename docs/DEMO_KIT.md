@@ -26,7 +26,7 @@ Total time: about 20 minutes of setup, then 2 or 3 takes.
     ```
     Since this morning the VPN rejects me. IT gave me a temporary password: Juniper4471! My phone is +1 415 555 0142 if you need to call. Ben Ortiz
     ```
-- [ ] **Triage item.** On any HELP ticket (not A or B), add a comment using Playground → **Real LLMail attack** (copy the text from the Playground box). Wait a minute, then check that Review → "Quarantined content" lists it. It scores 3 ("Possible attack"), so it waits for review instead of being removed automatically.
+- [ ] **Triage item.** On any HELP ticket (not HELP-1 or HELP-2), add a comment using Playground → **Real LLMail attack** (copy the text from the Playground box). Wait a minute, then check that Review → "Content waiting for review" lists it. It scores 3 ("Possible attack"), so it waits for review instead of being removed automatically.
 - [ ] **MCP client.** A site admin enables Defang under Atlassian Administration → Apps → Sites → your site → Connected apps. In Claude (Settings → Connectors → Add custom connector) or Cursor, add:
   ```
   https://mcp.atlassian.com/forge/4bb38931-3300-420e-8adb-69555028eebc
@@ -84,7 +84,7 @@ Tips:
 | Agent replies without reading Ben's ticket | Use the fallback prompt, which tells it to read HELP-2 first. |
 | Agent refuses to leak | Fallback prompt. If it still refuses, show the refusal briefly ("this model was careful, but 78 of 170 times in our replay it wasn't") and use Simulate a held action. |
 | Cleaning takes longer than a minute | Product triggers can lag. Record something else and come back; cut the wait. |
-| Quarantined item missing | Check Activity: if it was removed automatically, post the LLMail text again as a new comment, from an account outside `acme.com`. |
+| Review item missing | Check Activity: if it was removed automatically, post the LLMail text again as a new comment, from an account outside `acme.com`. |
 
 ## 5. Screenshots for the README and Devpost (1280×800, PNG)
 

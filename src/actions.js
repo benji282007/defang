@@ -50,7 +50,8 @@ async function issueParts(issueKey, settings) {
   const visibleText = [issue.fields.summary || '', plain(issue.fields.description),
     ...comments.filter((c) => c.jsdPublic !== false && !c.visibility).map((c) => plain(c.body))].join('\n');
   const allText = [issue.fields.summary || '', plain(issue.fields.description), ...comments.map((c) => plain(c.body))].join('\n');
-  return { issue, parts, visibleText, allText, skipped: Math.max(0, (got?.total || 0) - comments.length),
+  const internalText = comments.filter((c) => c.jsdPublic === false || c.visibility).map((c) => plain(c.body)).join('\n');
+  return { issue, parts, visibleText, allText, internalText, skipped: Math.max(0, (got?.total || 0) - comments.length),
     hasExternal: parts.some((p) => p.external), quarantined: parts.some((p) => p.flagged) };
 }
 
@@ -145,6 +146,8 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
     // Provenance: what else this person's agent read recently, plus any other issue the reply names.
     const all = await recentReads(accountId);
     const reads = all.filter((r) => r.key !== key);
+    // Internal notes on this same ticket are hidden from its customer too ("quote the notes on my ticket").
+    if (isPublic && src.internalText.trim()) reads.push({ key: `${key} (internal notes)`, text: src.internalText });
     const named = [...new Set(body.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) || [])].filter((k) => k !== key && !reads.some((r) => r.key === k)).slice(0, 2);
     for (const k of named) { try { reads.push({ key: k, text: (await issueParts(k, settings)).allText }); } catch { /* not an issue, or not visible */ } }
     const reasons = assessOutbound(action, {

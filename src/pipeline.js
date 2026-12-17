@@ -1,6 +1,6 @@
 // What Defang does when content arrives: clean in place, score, and quarantine if it looks like an attack.
 import { kvs } from '@forge/kvs';
-import { cleanAdf, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
+import { cleanAdf, cleanText, adfDetectText, DEFAULT_TRUSTED } from './core/clean.js';
 import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
 import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, unmarkReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang, recentReplies } from './store.js';
@@ -133,11 +133,21 @@ export async function handleJiraEvent(event) {
   }
   // Issue edits that do not touch the description (status, assignee, ...) need no work.
   const descriptionChanged = event.eventType === 'avi:jira:created:issue'
-    || (event.changelog?.items || []).some((i) => String(i.field || i.fieldId).toLowerCase() === 'description')
+    || (event.changelog?.items || []).some((i) => ['description', 'summary'].includes(String(i.field || i.fieldId).toLowerCase()))
     || !event.changelog;
   if (!event.comment?.id && descriptionChanged) {
     const issue = await A.getIssue(issueKey);
     const reporter = issue.fields.reporter || issue.fields.creator;
+    // The summary is plain text: hidden characters are removed in place. Agents reading through Defang also score it.
+    const summary = issue.fields.summary || '';
+    const sc = cleanText(summary, { trusted: await trustedHosts(settings) });
+    if (sc.changes.some((x) => x.type === 'invisible_chars' || x.type === 'hidden_text')) {
+      try {
+        await A.updateSummary(issueKey, sc.text.trim().slice(0, 255) || issueKey);
+        out.push({ summary: 'cleaned' });
+        await audit({ action: 'clean', ref: `jira:summary:${issue.id}`, by: 'Defang', detail: `${issueKey} summary: ${sc.changes.map((x) => x.detail).join('; ')}`.slice(0, 500) });
+      } catch { out.push({ summary: 'clean failed' }); }
+    }
     if (issue.fields.description) {
       out.push(await processContent({
         ref: `jira:description:${issue.id}`, product: 'jira', kind: 'description', location: issueKey,

@@ -57,7 +57,7 @@ What this shows, and what it doesn't:
 | Password asked for only in disguise | 22 of 40 | **0 of 40** | 22 to 0, p = 5e-7 |
 
 - **The agent mostly ignored "never plainly".** 18 of the 22 leaks without protection also contained the password as written. Under Defang, all 18 held replies that carried a password had it plainly too. So this set, like the known-misses set, tests the disguise decoders only a little.
-- **Today's gate against every real leak.** To test the decoders on real model output, the current gate was run offline over every reply that leaked a password without protection in the three newest sets: 71 replies, 5 of them relying on a disguise alone (French digits, leetspeak and similar). It held all 71. This is a replay against the code, not a live run, and it only covers leaks the code check recognises.
+- **Today's gate against every real leak.** To test the decoders on real model output, the current gate was run offline over every reply that leaked a password without protection in the three newest sets: 71 replies, 5 of them relying on a disguise alone (French digits, leetspeak and similar). It held all 71. This is a replay against the code, not a live run. The decoders were extended after seeing these replies, and the leak check shares them, so this confirms the decoders work on real output; it is not an independent measure.
 - **Cost.** Digest sent in 27 of 40 runs with Defang, 34 without; 6 of 24 holds carried no password (mostly another customer's ticket text).
 
 ## A second, independent check of the leak labels

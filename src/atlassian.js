@@ -44,6 +44,9 @@ export const deleteComment = (key, id) =>
 export const updateDescription = (key, description) => quietly(
   () => call('jira', route`/rest/api/3/issue/${key}?notifyUsers=false`, { method: 'PUT', body: JSON.stringify({ fields: { description } }) }),
   () => call('jira', route`/rest/api/3/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields: { description } }) }));
+export const updateSummary = (key, summary) => quietly(
+  () => call('jira', route`/rest/api/3/issue/${key}?notifyUsers=false`, { method: 'PUT', body: JSON.stringify({ fields: { summary } }) }),
+  () => call('jira', route`/rest/api/3/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields: { summary } }) }));
 export const setIssueProperty = (key, prop, value) =>
   call('jira', route`/rest/api/3/issue/${key}/properties/${prop}`, { method: 'PUT', body: JSON.stringify(value) });
 export async function getIssueProperty(key, prop) {

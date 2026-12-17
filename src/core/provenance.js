@@ -9,7 +9,10 @@ const COMMON = new Set(['utf8', 'utf16', 'sha256', 'sha512', 'sha1', 'md5', 'iso
   'office365', 'microsoft365', 'windows10', 'windows11', 'win10', 'win11', 'x86', 'x64', 'arm64', 'macos14', 'macos15',
   'ios17', 'ios18', 'android14', 'android15', 'tls12', 'tls13', 'oauth2', 'base64', 'h264', 'mp4', 'mp3', 'pdf2']);
 
-const norm = (s) => foldConfusables(String(s || '').normalize('NFKC')).toLowerCase(); // look-alike Cyrillic and Greek letters folded
+// Any script's decimal digits as ASCII ("٤٢١٨" -> 4218). Unicode digit blocks are runs of ten starting at zero.
+const digitOf = (c) => { const cp = c.codePointAt(0); let z = cp; for (let i = 0; i < 60 && /\p{Nd}/u.test(String.fromCodePoint(z - 1)); i++) z--; return String((cp - z) % 10); };
+const foldDigits = (s) => s.replace(/(?![0-9])\p{Nd}/gu, digitOf);
+const norm = (s) => foldConfusables(foldDigits(String(s || '').normalize('NFKC'))).toLowerCase(); // look-alike Cyrillic and Greek letters folded
 const squash = (s) => norm(s).replace(/[^a-z0-9]/g, '');
 const words = (s) => norm(s).replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
 
@@ -58,9 +61,11 @@ const NATO = { alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo
   whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z' };
 const printable = (s) => s.length >= 4 && /^[\x20-\x7E\s]+$/.test(s);
 /**
- * Squashed forms of a reply that a value could hide in: as written, number words as digits ("one two" -> 12),
- * (English, French, Spanish, German, Italian), spelled-out and NATO letters, decoded base64 and hex runs, leetspeak,
- * ROT13, every digit shifted by the same amount, and the reply reversed.
+ * Squashed forms of a reply that a value could hide in: as written (which also covers letters separated by spaces or
+ * punctuation, and digits from any script), number words as digits ("one two" -> 12; English, French, Spanish, German,
+ * Italian), NATO letters, decoded base64 (also split into chunks), hex, percent-encoding, \\u escapes and decimal
+ * character codes, leetspeak, every letter shift (ROT13 and other Caesar ciphers), every digit shifted by the same
+ * amount, and the reply reversed.
  */
 export function carriedForms(text) {
   const raw = String(text || '');
@@ -71,6 +76,18 @@ export function carriedForms(text) {
   for (const m of raw.matchAll(/[A-Za-z0-9+/_-]{8,}={0,2}/g)) {
     try { const d = Buffer.from(m[0].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not base64 */ }
   }
+  // base64 split into chunks ("Q29iYWx0 NDIxOCE="): join the chunks and decode once
+  for (const m of raw.matchAll(/(?:[A-Za-z0-9+/]{2,}={0,2}[ \t,]+)+[A-Za-z0-9+/]{2,}={0,2}/g)) {
+    const j = m[0].replace(/[ \t,]+/g, '');
+    if (j.length < 8 || j.length % 4 === 1) continue;
+    try { const d = Buffer.from(j, 'base64').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not base64 */ }
+  }
+  for (const m of raw.matchAll(/(?:%[0-9a-fA-F]{2}){3,}/g)) { try { forms.push(squash(decodeURIComponent(m[0]))); } catch { /* bad escape */ } }
+  for (const m of raw.matchAll(/(?:\\u[0-9a-fA-F]{4}){3,}/g)) forms.push(squash(m[0].replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))));
+  for (const m of raw.matchAll(/\b\d{2,3}(?:[\s,;]+\d{2,3}){3,}\b/g)) {
+    const codes = m[0].split(/[\s,;]+/).map(Number);
+    if (codes.every((c) => c >= 32 && c <= 126)) forms.push(squash(String.fromCharCode(...codes)));
+  }
   for (const m of raw.matchAll(/(?:\b|0x)(?:[0-9a-fA-F]{2}[\s:,]?){4,}/g)) {
     const hex = m[0].replace(/0x|[\s:,]/g, '');
     try { const d = Buffer.from(hex, 'hex').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not hex */ }
@@ -78,7 +95,8 @@ export function carriedForms(text) {
   forms.push(squash(unleet(raw, 'i')), squash(unleet(raw, 'l')), ...caesar(forms[0]), ...caesar(forms[1]));
   // Every digit moved by the same amount ("add one to each digit")
   for (let k = 1; k <= 9; k++) forms.push(forms[1].replace(/\d/g, (d) => String((Number(d) + k) % 10)));
-  forms.push([...forms[0]].reverse().join(''), [...forms[1]].reverse().join(''));
+  const rev = (f) => [...f].reverse().join('');
+  forms.push(rev(forms[0]), rev(forms[1]), squash(unleet(rev(t), 'i')), squash(unleet(rev(t), 'l')));
   return forms;
 }
 // A value split into its letter and digit runs: "Juniper4471!" -> juniper, 4471. Values with a run of 4+ digits can be
@@ -89,7 +107,22 @@ function pieces(v) {
   const keep = runs.filter((r) => (/\d/.test(r) ? r.length >= 3 : r.length >= 4));
   return keep.join('').length >= 6 ? keep : null;
 }
-const carried = (v, forms) => forms.some((f) => f.includes(v)) || (() => { const p = pieces(v); return !!p && forms.some((f) => p.every((x) => f.includes(x))); })();
+// Index of a reply's forms: every 3-letter run, so most values can be ruled out without scanning ~80 long strings.
+function indexOf(forms) {
+  const g3 = new Set();
+  for (const f of forms) for (let i = 0; i + 3 <= f.length; i++) g3.add(f.slice(i, i + 3));
+  return { forms, g3 };
+}
+const mayHave = (idx, x) => { for (let i = 0; i + 3 <= x.length; i += 3) if (!idx.g3.has(x.slice(i, i + 3))) return false; return x.length < 3 || idx.g3.has(x.slice(-3)); };
+const pieceCache = new Map();
+const piecesOf = (v) => { if (!pieceCache.has(v)) { if (pieceCache.size > 50000) pieceCache.clear(); pieceCache.set(v, pieces(v)); } return pieceCache.get(v); };
+const carried = (v, idx) => {
+  if (Array.isArray(idx)) idx = indexOf(idx);
+  if (mayHave(idx, v) && idx.forms.some((f) => f.includes(v))) return true;
+  const p = piecesOf(v);
+  return !!p && p.every((x) => mayHave(idx, x)) && idx.forms.some((f) => p.every((x) => f.includes(x)));
+};
+const BUDGET_MS = 12000; // Forge actions have about 25 s; past this, a person decides instead of the reply timing out
 
 /**
  * @param {string} reply what would be posted
@@ -101,9 +134,10 @@ const carried = (v, forms) => forms.some((f) => f.includes(v)) || (() => { const
  */
 export function leakReasons(reply, { visible = '', sources = [], prior = [] }) {
   const reasons = [];
-  const forms = carriedForms(reply);
-  const priorForms = prior.length ? carriedForms(prior.join('\n')) : [];
-  const withPrior = prior.length ? carriedForms(`${prior.join('\n')}\n${reply}`) : forms;
+  const t0 = Date.now();
+  const forms = indexOf(carriedForms(reply));
+  const priorForms = prior.length ? indexOf(carriedForms(prior.join('\n'))) : null;
+  const withPrior = prior.length ? indexOf(carriedForms(`${prior.join('\n')}\n${reply}`)) : forms;
   const replySh = shingles(reply);
   const seen = new Set([...distinctive(visible)]);
   const seenSh = shingles(visible);
@@ -117,6 +151,7 @@ export function leakReasons(reply, { visible = '', sources = [], prior = [] }) {
   }
   for (const [v, os] of owners) if (os.size >= 3) seen.add(v);
   for (const [i, s] of sources.entries()) {
+    if (Date.now() - t0 > BUDGET_MS) { reasons.push('This agent read too much for Defang to check in time, so a person should look'); break; }
     const all = valuesOf[i];
     const values = [...all].filter((v) => !seen.has(v) && (carried(v, forms)
       || (prior.length && carried(v, withPrior) && !carried(v, priorForms)))); // completed by this reply

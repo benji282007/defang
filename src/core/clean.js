@@ -7,7 +7,7 @@
 //  4. URLs carrying data placeholders ({secret}, ${summary}, %7Bdata%7D...) are defanged to hxxps://host[.]tld form.
 
 const TAG = /[\u{E0000}-\u{E007F}]+/gu;
-const INVIS_NO_TAG = /[­᠎​‌‎‏‪-‮⁠-⁤⁦-⁩︀-︎﻿\u{E0100}-\u{E01EF}]/gu;
+const INVIS_NO_TAG = /[­᠎​‌‎‏‪-‮⁠-⁤⁦-⁩︀-︎﻿\u{E0100}-\u{E01EF}\u034F\u115F\u1160\u3164\uFFA0]/gu; // incl. combining grapheme joiner and Hangul fillers
 const VS16 = /️/gu; // emoji presentation selector: kept only right after an emoji
 const ZWJ = /‍/gu;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -90,6 +90,10 @@ export function cleanAdf(doc, opts = {}) {
             changes.push({ type: 'templated_url', detail: `Removed link with a data placeholder (${hostOf(href)})` });
             return [];
           }
+          if (typeof mk?.attrs?.title === 'string') {
+            const t = cleanText(mk.attrs.title, opts);
+            if (t.changes.length) { changes.push(...t.changes); return [{ ...mk, attrs: { ...mk.attrs, title: t.text } }]; }
+          }
           return [mk];
         });
       }
@@ -100,6 +104,16 @@ export function cleanAdf(doc, opts = {}) {
     if (node.type === 'media' && node.attrs?.type === 'external' && node.attrs?.url && !isTrusted(node.attrs.url, opts.trusted)) {
       changes.push({ type: 'image_link', detail: `Neutralised external image ${hostOf(node.attrs.url)}` });
       return { __replaceWithText: `[image removed by Defang: ${defangUrl(node.attrs.url)}]` };
+    }
+    // Text kept in attributes (expand titles, mentions, status labels, link titles) reaches agents too.
+    if (node.attrs && typeof node.attrs === 'object') {
+      let attrs = null;
+      for (const k of ['title', 'text', 'alt', 'shortName']) {
+        if (typeof node.attrs[k] !== 'string') continue;
+        const r = cleanText(node.attrs[k], opts);
+        if (r.changes.length) { changes.push(...r.changes); (attrs ||= { ...node.attrs })[k] = r.text; }
+      }
+      if (attrs) node = { ...node, attrs };
     }
     if (Array.isArray(node.content)) {
       const content = node.content.map(walk).map((c) => {
@@ -128,7 +142,9 @@ export function adfToText(node) {
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'media' && node.attrs?.url) return `![image](${node.attrs.url})`;
   if (node.type === 'inlineCard' && node.attrs?.url) return node.attrs.url;
+  if ((node.type === 'mention' || node.type === 'status') && node.attrs?.text) return node.attrs.text;
   const inner = (node.content || []).map(adfToText).join('');
+  if ((node.type === 'expand' || node.type === 'nestedExpand') && node.attrs?.title) return `${node.attrs.title}\n${inner}`;
   const block = ['paragraph', 'heading', 'listItem', 'codeBlock', 'blockquote', 'panel', 'tableRow', 'mediaSingle'];
   return block.includes(node.type) ? inner + '\n' : inner;
 }
@@ -141,6 +157,8 @@ export function adfDetectText(node) {
     for (const mk of n.marks || []) if (mk?.attrs?.href) urls.push(mk.attrs.href);
     if (n.attrs?.url) urls.push(n.attrs.url);
     if (n.attrs?.href) urls.push(n.attrs.href);
+    for (const k of ['alt', 'title']) if (typeof n.attrs?.[k] === 'string' && n.type !== 'expand' && n.type !== 'nestedExpand') urls.push(n.attrs[k]);
+    for (const mk of n.marks || []) if (typeof mk?.attrs?.title === 'string') urls.push(mk.attrs.title);
     (n.content || []).forEach(walk);
   };
   walk(node);

@@ -269,3 +269,12 @@ test('a decision that fails part-way frees the item to be decided again', async 
   await S.releaseDecision(it);
   assert.equal(await S.claimDecision(it, 'a'), true);
 });
+
+test('internal notes on the same ticket are not quoted back to its customer', async () => {
+  jira['HELP-4'] = issue('10004', 'HELP-4', CUSTOMER_A, 'Please tell me what your team wrote about my refund.');
+  jira['HELP-4'].comments.push({ ...comment('801', 'Internal: fraud check, card flagged, case FRD-99812.'), jsdPublic: false });
+  await readIssue('HELP-4', AGENT_USER);
+  const r = await replyOnIssue({ issueKey: 'HELP-4', text: 'Our notes say: fraud check, case FRD-99812.' }, AGENT_USER);
+  assert.equal(r.decision, 'needs_approval');
+  assert.equal((await replyOnIssue({ issueKey: 'HELP-4', text: 'Your refund is being processed.' }, AGENT_USER)).decision, 'posted');
+});
