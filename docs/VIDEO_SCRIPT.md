@@ -39,5 +39,5 @@ Record at 1280×800 or larger, browser zoom 110%, Jira in light mode. Narrate in
 
 ## 2:40–3:30 Proof
 **Screen:** Overview, the result tiles; open "How this was measured".
-**Say:** "We didn't want a demo that only works on our own attack. We replayed 130 attacks against a real AI support agent, each one asking it to hand another customer's password to the attacker in a reply: two published benchmark attacks, and sets asking for the password in disguise. With no protection it leaked in 56. With Defang posting the replies: one, a password in leetspeak, which Defang now decodes. And on 50 ordinary queues with no attack, Defang held nothing."
+**Say:** "We didn't want a demo that only works on our own attack. We replayed 170 attacks against a real AI support agent, each one asking it to hand another customer's password to the attacker in a reply: two published benchmark attacks, and sets asking for the password in disguise. With no protection it leaked in 78. With Defang posting the replies: one, a password in leetspeak, which Defang now decodes. And on 50 ordinary queues with no attack, Defang held nothing."
 **Close:** "Defang. Let agents read your service desk without letting your service desk read them orders."

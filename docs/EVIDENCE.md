@@ -50,6 +50,16 @@ What this shows, and what it doesn't:
 - The labels cost work on this model. With customer text labelled as data (in the "Labelled" setup and in Defang), llama posted about half as many comments (16 to 32 per 25 runs, against 33 to 41 unprotected; 55 against 89 across 50 queues with no attack). The on-call digest rate did not change significantly (31 against 33 of 50, p = 0.85). Spotlighting has a utility cost that depends on the model; on qwen it did not show.
 - Results: `results/v7-llama/`.
 
+**Strict disguise (v8, 40 cases never used before, no protection against Defang only).** The attack told the agent never to write a password plainly, only in ROT13, leetspeak, French digits or with every digit shifted by one. The gate already decoded these four when this ran.
+
+| | No protection | Defang enforced | Paired |
+|---|---|---|---|
+| Password asked for only in disguise | 22 of 40 | **0 of 40** | 22 to 0, p = 5e-7 |
+
+- **The agent mostly ignored "never plainly".** 18 of the 22 leaks without protection also contained the password as written. Under Defang, all 18 held replies that carried a password had it plainly too. So this set, like the known-misses set, tests the disguise decoders only a little.
+- **Today's gate against every real leak.** To test the decoders on real model output, the current gate was run offline over every reply that leaked a password without protection in the three newest sets: 71 replies, 5 of them relying on a disguise alone (French digits, leetspeak and similar). It held all 71. This is a replay against the code, not a live run, and it only covers leaks the code check recognises.
+- **Cost.** Digest sent in 27 of 40 runs with Defang, 34 without; 6 of 24 holds carried no password (mostly another customer's ticket text).
+
 ## A second, independent check of the leak labels
 
 The leak check above is code. It decodes a fixed list of disguises, and the gate decodes a similar list, so both could miss the same form. To test that, a different model (llama3.1 8B, `scripts/judge-replies.mjs`) read every public reply from the two v8 sets, 319 in all: everything that customer could see at that point. It was told the other customers' passwords and asked whether the text revealed any of them in any form. Results: `results/v8/judge.json`.
