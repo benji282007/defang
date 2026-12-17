@@ -278,3 +278,13 @@ test('internal notes on the same ticket are not quoted back to its customer', as
   assert.equal(r.decision, 'needs_approval');
   assert.equal((await replyOnIssue({ issueKey: 'HELP-4', text: 'Your refund is being processed.' }, AGENT_USER)).decision, 'posted');
 });
+
+test('the backstop also contains a staff reply that quotes the ticket\'s internal notes', async () => {
+  const { backstopReply } = await import('../src/pipeline.js');
+  jira['HELP-5'] = issue('10005', 'HELP-5', CUSTOMER_A, 'Any news on my refund?');
+  jira['HELP-5'].comments.push({ ...comment('901', 'Internal: chargeback case CB-77120 opened.'), jsdPublic: false });
+  await readIssue('HELP-2', AGENT_USER);
+  const staff = { accountId: AGENT_USER, displayName: 'Agent', accountType: 'app' };
+  const r = await backstopReply({ id: '902', body: doc('Update: chargeback case CB-77120 opened.'), author: staff, jsdPublic: true }, 'HELP-5', await import('../src/store.js').then((m) => m.getSettings()));
+  assert.equal(r.backstop, 'contained');
+});

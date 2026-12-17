@@ -179,9 +179,13 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
   if (issue.fields.project?.projectTypeKey && issue.fields.project.projectTypeKey !== 'service_desk') return { backstop: 'not a service project' };
   const reporter = issue.fields.reporter || issue.fields.creator;
   if ((await trustOf(reporter, settings)) !== 'external') return { backstop: 'no customer on this issue' };
-  const comments = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id && c.jsdPublic !== false && !c.visibility);
+  const others = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id);
+  const comments = others.filter((c) => !event_isPrivate(c));
   const visible = [issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
-  const reasons = leakReasons(text, { visible, sources: reads, prior: (await recentReplies(cm.author.accountId, issueKey, reporter?.accountId)).filter((t) => t !== text) });
+  // This ticket's internal notes are hidden from its customer too.
+  const internal = others.filter(event_isPrivate).map((c) => adfToText(c.body)).join('\n');
+  const sources = internal.trim() ? [...reads, { key: `${issueKey} (internal notes)`, text: internal }] : reads;
+  const reasons = leakReasons(text, { visible, sources, prior: (await recentReplies(cm.author.accountId, issueKey, reporter?.accountId)).filter((t) => t !== text) });
   if (!reasons.length) return { backstop: 'ok' };
   await A.setCommentInternal(cm.id, true);
   const item = await putItem({

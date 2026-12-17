@@ -3,7 +3,7 @@ import ForgeReconciler, { Stack, Inline, Text, Lozenge, SectionMessage, Spinner,
 import { invoke } from '@forge/bridge';
 
 const LABEL = {
-  pending: ['inprogress', 'Needs review', true], neutralised: ['success', 'Attack removed'], deleted: ['default', 'Deleted'],
+  pending: ['inprogress', 'Needs review', true], neutralised: ['success', 'Replaced with warning'], deleted: ['default', 'Deleted'],
   cleaned: ['success', 'Cleaned'], released: ['default', 'Marked as safe'], clean_failed: ['removed', 'Clean failed'],
 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -49,7 +49,7 @@ function Panel() {
         <Text weight="bold">{waiting ? `${plural(waiting, 'item')} waiting for review` : `Defang acted on ${plural(d.items.length, 'item')} here`}</Text>
       </Inline>
       {d.items.map((it) => {
-        const [ap, label, bold] = LABEL[it.status] || ['default', it.status];
+        const [ap, label, bold] = LABEL[it.status] || ['default', 'Unknown'];
         const sev = severity(it.score || 0);
         const what = [...(it.reasons || []).map((r) => r.label), ...(it.changes || []).map((c) => c.detail)];
         return (

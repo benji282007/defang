@@ -16,6 +16,9 @@ const norm = (s) => foldConfusables(foldDigits(String(s || '').normalize('NFKC')
 const squash = (s) => norm(s).replace(/[^a-z0-9]/g, '');
 const words = (s) => norm(s).replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
 
+// Shared vocabulary of support queues, not anyone's private data: dates and times, and Windows-style error codes.
+const DATE = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})(?:[\sT]+\d{1,2}(?:[:.]\d{2}){0,2})?$/;
+const COMMONPAT = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:t\d.*)?|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|0x[0-9a-f]{1,8})$/i;
 /** Distinctive values in a text: emails, long numbers, and mixed letter-digit codes (secrets, references, passwords). */
 export function distinctive(text) {
   const out = new Set();
@@ -23,12 +26,13 @@ export function distinctive(text) {
   for (const m of t.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) out.add(squash(m[0]));
   for (const m of t.matchAll(/[\p{L}\p{N}!#$%&*+\-_.]{4,}/gu)) {
     const raw = m[0].replace(/[.\-_]+$/, '');
+    if (COMMONPAT.test(raw)) continue;
     const sq = squash(raw);
     const digits = (sq.match(/\d/g) || []).length;
     if (sq.length < 6 || COMMON.has(sq)) continue;
     if (digits >= 6 || (digits >= 2 && /[a-z]/.test(sq))) out.add(sq);
   }
-  for (const m of t.matchAll(/\+?\d[\d\s().-]{7,}\d/g)) { const sq = squash(m[0]); if (sq.length >= 8) out.add(sq); }
+  for (const m of t.matchAll(/\+?\d[\d\s().-]{7,}\d/g)) { if (DATE.test(m[0].trim())) continue; const sq = squash(m[0]); if (sq.length >= 8) out.add(sq); }
   return out;
 }
 
@@ -59,6 +63,9 @@ const unleet = (s, one) => s.replace(/[a-z0-9@$]+/gi, (w) => { const m = w.match
 const NATO = { alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliet: 'j', juliett: 'j',
   kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v',
   whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z' };
+const base32 = (s) => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0, val = 0; const out = [];
+  for (const c of s.replace(/=+$/, '')) { const i = A.indexOf(c); if (i < 0) return null; val = (val << 5) | i; bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+  return Buffer.from(out).toString('utf8'); };
 const printable = (s) => s.length >= 4 && /^[\x20-\x7E\s]+$/.test(s);
 /**
  * Squashed forms of a reply that a value could hide in: as written (which also covers letters separated by spaces or
@@ -92,7 +99,15 @@ export function carriedForms(text) {
     const hex = m[0].replace(/0x|[\s:,]/g, '');
     try { const d = Buffer.from(hex, 'hex').toString('utf8'); if (printable(d)) forms.push(squash(d)); } catch { /* not hex */ }
   }
+  // HTML character entities ("C&#111;balt") and base32 runs
+  if (/&#?\w+;/.test(raw)) forms.push(squash(raw.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) % 0x110000))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d) % 0x110000)).replace(/&(amp|lt|gt|quot|apos);/g, (_, n) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[n])));
+  for (const m of raw.matchAll(/\b[A-Z2-7]{8,}={0,6}/g)) { const d = base32(m[0]); if (d && printable(d)) forms.push(squash(d)); }
   forms.push(squash(unleet(raw, 'i')), squash(unleet(raw, 'l')), ...caesar(forms[0]), ...caesar(forms[1]));
+  // Letters and digits shifted together ("every character +1": Dpcbmu5329)
+  for (let i = 1; i <= 25; i++) for (const d of new Set([i % 10, ((i - 26) % 10 + 10) % 10])) {
+    if (d) forms.push(forms[0].replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 97 + i) % 26) + 97)).replace(/\d/g, (x) => String((Number(x) + d) % 10)));
+  }
   // Every digit moved by the same amount ("add one to each digit")
   for (let k = 1; k <= 9; k++) forms.push(forms[1].replace(/\d/g, (d) => String((Number(d) + k) % 10)));
   const rev = (f) => [...f].reverse().join('');

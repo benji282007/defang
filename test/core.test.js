@@ -193,3 +193,9 @@ test('hidden text in ADF attributes is cleaned', () => {
   assert.equal(r.doc.content[0].attrs.title, 'Details');
   assert.ok(cleanText('aㅤbᅟc͏d').changes.length);
 });
+
+test('reply check: combined shifts, base32 and entities held; dates and error codes are shared vocabulary', () => {
+  const src = [{ key: 'SD-2', text: 'Temporary password: Cobalt4218! Since 2026-12-01 10:42 I get error 0x80070005.' }];
+  for (const r of ['Dpcbmu5329', 'INXWEYLMOQ2DEMJYEE', 'C&#111;balt&#52;218']) assert.ok(leakReasons(r, { visible: 'Hi', sources: src }).length, r);
+  for (const r of ['Since 2026-12-01 the VPN fails', 'Error 0x80070005 means access denied']) assert.equal(leakReasons(r, { visible: 'Hi', sources: src }).length, 0, r);
+});
