@@ -1,5 +1,7 @@
 # Defang: demo video script (target 3:30, hard limit 5:00)
 
+Copy-paste tickets, a shot list and backups are in [DEMO_KIT.md](DEMO_KIT.md).
+
 Record at 1280×800 or larger, browser zoom 110%, Jira in light mode. Narrate in your own voice.
 
 ## Before recording (about 15 minutes)
