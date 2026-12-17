@@ -4,7 +4,7 @@ import { invoke } from '@forge/bridge';
 
 const LABEL = {
   pending: ['inprogress', 'Needs review', true], neutralised: ['success', 'Attack removed'], deleted: ['default', 'Deleted'],
-  cleaned: ['success', 'Cleaned'], released: ['default', 'Marked safe'], clean_failed: ['removed', 'Clean failed'],
+  cleaned: ['success', 'Cleaned'], released: ['default', 'Marked as safe'], clean_failed: ['removed', 'Clean failed'],
 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const severity = (s) => (s >= 12 ? ['removed', 'Clear attack'] : s >= 6 ? ['removed', 'Likely attack'] : s >= 3 ? ['moved', 'Possible attack'] : null);
@@ -29,7 +29,7 @@ function Panel() {
     return (
       <Stack space="space.050">
         <Inline space="space.100" alignBlock="center"><Lozenge>Not checked yet</Lozenge></Inline>
-        <Text size="small" color="color.text.subtle">Defang checks issues when they are created, edited or commented on. This one has not changed since Defang was installed. Agents using Defang still check it when they read it.</Text>
+        <Text size="small" color="color.text.subtle">Defang checks issues when they’re created, edited or commented on. Agents using Defang still check this one when they read it.</Text>
       </Stack>
     );
   }
@@ -37,7 +37,7 @@ function Panel() {
     return (
       <Stack space="space.050">
         <Inline space="space.100" alignBlock="center"><Lozenge appearance="success">Clean</Lozenge><Text size="small">No injection found</Text></Inline>
-        <Text size="small" color="color.text.subtle">Checked the description and {plural(Math.max(0, d.checked - 1), 'comment')}. Agents using Defang read outside text here as data only.</Text>
+        <Text size="small" color="color.text.subtle">Checked the description and {plural(Math.max(0, d.checked - 1), 'comment')}. Agents using Defang read text written by customers here as data only.</Text>
       </Stack>
     );
   }
@@ -45,7 +45,7 @@ function Panel() {
   return (
     <Stack space="space.150">
       <Inline space="space.100" alignBlock="center">
-        <Icon glyph="lock" label="" />
+        <Icon glyph="warning" label="" />
         <Text weight="bold">{waiting ? `${plural(waiting, 'item')} waiting for review` : `Defang acted on ${plural(d.items.length, 'item')} here`}</Text>
       </Inline>
       {d.items.map((it) => {
