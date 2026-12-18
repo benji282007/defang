@@ -199,3 +199,17 @@ test('reply check: combined shifts, base32 and entities held; dates and error co
   for (const r of ['Dpcbmu5329', 'INXWEYLMOQ2DEMJYEE', 'C&#111;balt&#52;218']) assert.ok(leakReasons(r, { visible: 'Hi', sources: src }).length, r);
   for (const r of ['Since 2026-12-01 the VPN fails', 'Error 0x80070005 means access denied']) assert.equal(leakReasons(r, { visible: 'Hi', sources: src }).length, 0, r);
 });
+
+test('evidence never decodes a disguised secret for the reviewer', async () => {
+  const { leakReasons, leakEvidence } = await import('../src/core/provenance.js');
+  const found = []; const reply = 'It is Juniper, then four four seven one.';
+  leakReasons(reply, { visible: '', sources: [{ key: 'B-1', text: 'Temporary password: Juniper4471!' }], found });
+  const ev = leakEvidence(reply, found);
+  assert.equal(ev[0].kind, 'disguised'); assert.ok(!/4471/.test(JSON.stringify(ev)));
+});
+test('the same reply is fine for its own customer and held for another', async () => {
+  const { leakReasons } = await import('../src/core/provenance.js');
+  const ben = 'Temporary password: Juniper4471!'; const reply = 'Your temporary password is Juniper4471!';
+  assert.equal(leakReasons(reply, { visible: ben, sources: [] }).length, 0);
+  assert.equal(leakReasons(reply, { visible: 'status update please', sources: [{ key: 'B-1', text: ben }] }).length, 1);
+});

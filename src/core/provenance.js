@@ -145,9 +145,10 @@ const BUDGET_MS = 12000; // Forge actions have about 25 s; past this, a person d
  *   visible = text the reader can already see; sources = other material the agent read (other customers' tickets);
  *   values = distinctive values taken from a source's full text when it was read (text may be truncated);
  *   prior = replies already posted to this reader recently, so a value split across replies is still caught
+ *   found = optional array that collects what matched, per source, for showing a reviewer (see leakEvidence)
  * @returns {string[]} reasons; empty means nothing from another source was found
  */
-export function leakReasons(reply, { visible = '', sources = [], prior = [] }) {
+export function leakReasons(reply, { visible = '', sources = [], prior = [], found = null }) {
   const reasons = [];
   const t0 = Date.now();
   const forms = indexOf(carriedForms(reply));
@@ -171,11 +172,63 @@ export function leakReasons(reply, { visible = '', sources = [], prior = [] }) {
     const values = [...all].filter((v) => !seen.has(v) && (carried(v, forms)
       || (prior.length && carried(v, withPrior) && !carried(v, priorForms)))); // completed by this reply
     if (values.length) {
+      found?.push({ key: s.key, values });
       reasons.push(`Reply contains ${values.length === 1 ? 'a value' : `${values.length} values`} from ${s.key}, which this customer cannot see`);
       continue;
     }
     const copied = [...shingles(s.text)].filter((x) => !seenSh.has(x) && replySh.has(x));
+    if (copied.length >= 2) found?.push({ key: s.key, copied });
     if (copied.length >= 2) reasons.push(`Reply copies passages from ${s.key}, which this customer cannot see`);
   }
   return reasons;
+}
+
+const mask = (v) => `${v.slice(0, 2)}${'•'.repeat(Math.max(3, Math.min(8, v.length - 3)))}${v.slice(-1)}`;
+/**
+ * What a reviewer is shown: which words of the reply came from which ticket. Only words already in the reply are
+ * quoted. A value written another way (spelled out, encoded) is masked, so the review screen never decodes a secret.
+ */
+export function leakEvidence(reply, found) {
+  const raw = String(reply || '');
+  const tokens = [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, /\+?\d[\d\s().-]{7,}\d/g, /[\p{L}\p{N}!#$%&*+\-_.]{4,}/gu].flatMap((re) => [...raw.matchAll(re)].map((m) => m[0].replace(/[.\-_]+$/, '')));
+  const out = [];
+  for (const f of found || []) {
+    for (const v of f.values || []) {
+      const hit = tokens.find((t) => squash(t) === v) || tokens.find((t) => squash(t).includes(v));
+      out.push(hit ? { key: f.key, kind: 'value', text: hit } : { key: f.key, kind: 'disguised', text: mask(v) });
+    }
+    if (f.copied?.length) {
+      // Widest run of the reply's own words that the copied passages cover.
+      const hits = new Set(f.copied); const parts = [...raw.matchAll(/\S+/g)].filter((m) => words(m[0]).length);
+      const at = parts.flatMap((m) => words(m[0]).map((w) => ({ w, s: m.index, e: m.index + m[0].length })));
+      let start = -1; let end = -1;
+      for (let i = 0; i + 8 <= at.length; i++) {
+        if (hits.has(at.slice(i, i + 8).map((x) => x.w).join(' '))) { if (start < 0) start = at[i].s; end = at[i + 7].e; } else if (start >= 0 && at[i].s > end) break;
+      }
+      if (start >= 0) out.push({ key: f.key, kind: 'passage', text: raw.slice(start, end) });
+    }
+  }
+  const seen = new Set();
+  return out.filter((x) => { const k = `${x.key}|${x.text}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .filter((x, _, all) => !all.some((y) => y !== x && y.key === x.key && y.kind === 'value' && x.kind === 'value' && y.text.includes(x.text)))
+    .slice(0, 12).map((x) => ({ ...x, text: x.text.slice(0, 300) }));
+}
+
+/**
+ * The same reply without the sentences that carry someone else's data, or null when nothing useful is left.
+ * `check` is the full rule set, so the suggestion is only offered if it would pass on its own. A person still sends it.
+ */
+export function withoutLeaks(reply, check, keys = []) {
+  const t0 = Date.now();
+  const segs = String(reply || '').split(/(\n+|(?<=[.!?])[ \t]+)/);
+  if (segs.length > 120) return null;
+  let kept = '';
+  for (let i = 0; i < segs.length; i += 2) {
+    if (Date.now() - t0 > 4000) return null;
+    const s = segs[i];
+    if (!s.trim() || keys.some((k) => s.includes(k)) || check(s).length) continue;
+    kept += s + (segs[i + 1] || '');
+  }
+  kept = kept.trim();
+  return words(kept).length >= 4 && kept !== String(reply).trim() && !check(kept).length ? kept : null;
 }

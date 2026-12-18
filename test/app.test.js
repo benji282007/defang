@@ -3,8 +3,8 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { store } from './forge-mock/kvs.mjs';
 import { processContent, noticeAdf, applyDecision, compactChanges, backstopReply } from '../src/pipeline.js';
-import { readIssue, replyOnIssue } from '../src/actions.js';
-import { decideApproval, getBlob, itemForRef, saveSettings } from '../src/store.js';
+import { readIssue, replyOnIssue, sendCorrected, approvalStatus } from '../src/actions.js';
+import { decideApproval, getApproval, getBlob, itemForRef, saveSettings } from '../src/store.js';
 
 const doc = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 const CUSTOMER_A = { accountId: 'cust-a', accountType: 'customer', displayName: 'Ana (customer)' };
@@ -287,4 +287,49 @@ test('the backstop also contains a staff reply that quotes the ticket\'s interna
   const staff = { accountId: AGENT_USER, displayName: 'Agent', accountType: 'app' };
   const r = await backstopReply({ id: '902', body: doc('Update: chargeback case CB-77120 opened.'), author: staff, jsdPublic: true }, 'HELP-5', await import('../src/store.js').then((m) => m.getSettings()));
   assert.equal(r.backstop, 'contained');
+});
+
+const MIXED = 'Thanks for getting in touch. Someone will look at your wifi today. HELP-2 has the password Juniper4471! and the phone +1 415 555 0142.';
+async function heldReply() {
+  await readIssue('HELP-2', AGENT_USER); await readIssue('HELP-1', AGENT_USER);
+  const held = await replyText(MIXED);
+  return getApproval(held.approvalId);
+}
+test('a held reply says which words came from which ticket, and suggests a version without them', async () => {
+  const a = await heldReply();
+  assert.deepEqual(a.evidence.map((e) => [e.key, e.text]), [['HELP-2', 'Juniper4471!'], ['HELP-2', '+1 415 555 0142']]);
+  assert.equal(a.suggestion, 'Thanks for getting in touch. Someone will look at your wifi today.');
+});
+test('fix and send: the corrected reply is posted once, and the original can never go out', async () => {
+  const a = await heldReply();
+  assert.deepEqual(await sendCorrected(a, a.suggestion, 'staff-2'), { sent: true });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].body.body.content[0].content[0].text, a.suggestion);
+  assert.equal(posted[0].body.properties[0].value.internal, false);
+  assert.equal((await replyOnIssue({ issueKey: 'HELP-1', text: MIXED, approvalId: a.id }, AGENT_USER)).decision, 'refused');
+  await assert.rejects(sendCorrected(a, a.suggestion, 'staff-3'), /just decided/);
+  assert.equal(posted.length, 1);
+  assert.match((await approvalStatus(a.id, AGENT_USER)).message, /Do not send it again/);
+});
+test('fix and send: a correction that still carries the other customer\'s data is not sent, even after the read history is gone', async () => {
+  const a = await heldReply();
+  for (const k of [...store.keys()]) if (k.startsWith('rd:')) store.delete(k);
+  const r = await sendCorrected(a, 'Your password is Juniper, then four four seven one.', 'staff-2');
+  assert.equal(r.sent, false); assert.match(r.reasons.join(' '), /HELP-2/);
+  assert.equal(posted.length, 0); assert.equal((await getApproval(a.id)).status, 'pending');
+});
+test('fix and send: if a source ticket can no longer be read, nothing is sent', async () => {
+  const a = await heldReply();
+  for (const k of [...store.keys()]) if (k.startsWith('rd:')) store.delete(k);
+  delete jira['HELP-2'];
+  await assert.rejects(sendCorrected(a, 'All good now, thanks.', 'staff-2'), /can no longer read HELP-2/);
+  assert.equal(posted.length, 0);
+});
+test('fix and send: if Jira refuses the post, the held reply goes back to the queue', async () => {
+  const a = await heldReply(); const real = globalThis.__fakeAtlassian;
+  globalThis.__fakeAtlassian = async (m, p, b) => (m === 'POST' ? { status: 403, body: {} } : real(m, p, b));
+  await assert.rejects(sendCorrected(a, a.suggestion, 'staff-2'));
+  assert.equal((await getApproval(a.id)).status, 'pending');
+  globalThis.__fakeAtlassian = real;
+  assert.equal((await sendCorrected(a, a.suggestion, 'staff-2')).sent, true);
 });

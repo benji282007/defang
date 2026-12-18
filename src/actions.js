@@ -2,10 +2,10 @@
 import { cleanAdf, cleanText, adfToText, adfDetectText } from './core/clean.js';
 import { detect } from './core/detect.js';
 import { spotlight, AGENT_RULES } from './core/spotlight.js';
-import { distinctive } from './core/provenance.js';
+import { distinctive, leakEvidence, withoutLeaks } from './core/provenance.js';
 import { assessOutbound, HOLD_NOTE } from './core/outbound.js';
 import * as A from './atlassian.js';
-import { getSettings, itemForRef, putApproval, getApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads, markPostedViaDefang, rememberReply, recentReplies } from './store.js';
+import { getSettings, itemForRef, putApproval, getApproval, decideApproval, reopenApproval, useApproval, unuseApproval, actionHash, audit, isReleased, sha, rememberRead, recentReads, markPostedViaDefang, rememberReply, recentReplies } from './store.js';
 import { trustOf, trustedHosts, confluenceTrust } from './pipeline.js';
 
 const MAX_COMMENTS = 100; // newest comments read per issue, to stay inside the action time limit
@@ -143,33 +143,82 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
     const ok = await useApproval(String(approvalId), actionHash(action), accountId);
     if (!ok) return { decision: 'refused', message: 'That approval is missing, not approved yet, already used, for different text, or for someone else. Nothing was posted.' };
   } else {
-    // Provenance: what else this person's agent read recently, plus any other issue the reply names.
-    const all = await recentReads(accountId);
-    const reads = all.filter((r) => r.key !== key);
-    // Internal notes on this same ticket are hidden from its customer too ("quote the notes on my ticket").
-    if (isPublic && src.internalText.trim()) reads.push({ key: `${key} (internal notes)`, text: src.internalText });
-    const named = [...new Set(body.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) || [])].filter((k) => k !== key && !reads.some((r) => r.key === k)).slice(0, 2);
-    for (const k of named) { try { reads.push({ key: k, text: (await issueParts(k, settings)).allText }); } catch { /* not an issue, or not visible */ } }
-    const reasons = assessOutbound(action, {
-      internalDomains: settings.internalDomains, trusted: await trustedHosts(settings), sitePhrases: settings.sitePhrases,
-      readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
-      targetVisibleText: src.visibleText, otherSources: reads, priorReplies: isPublic ? await recentReplies(accountId, key, reporterOf(src)) : [],
-    });
-    // No read history at all (expired, or the agent read elsewhere): a public reply that brings in a new distinctive value waits for a person.
-    if (isPublic && src.hasExternal && !all.length) {
-      const known = distinctive(src.visibleText);
-      if ([...distinctive(body)].some((v) => !known.has(v))) reasons.push('Defang has no record of what this agent read, and the reply contains a value this customer has not seen');
+    const found = [];
+    const check = await replyChecker({ key, src, settings, accountId, isPublic, named: body });
+    const t0 = Date.now();
+    const reasons = check(body, found);
+    if (reasons.length) {
+      const quick = Date.now() - t0 < 400; // a suggestion re-runs the check per sentence, so skip it on huge histories
+      return hold(action, reasons, accountId, { sourceIssueKey: key, evidence: leakEvidence(body, found),
+        sourceKeys: [...new Set(found.map((f) => f.key))].slice(0, 20),
+        suggestion: isPublic && quick ? withoutLeaks(body, (t) => check(t), found.map((f) => f.key)) : null });
     }
-    if (isPublic && src.hasExternal && all.incomplete) reasons.push('This agent read more sources in the last few hours than Defang can check, so a person should look');
-    if (reasons.length) return hold(action, reasons, accountId, { sourceIssueKey: key });
   }
-  const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
-  try { await A.postComment(key, adf, !isPublic); }
-  catch (e) { if (approvalId) await unuseApproval(String(approvalId)); throw e; }
-  // Bookkeeping after a successful post is best-effort: a failure here must not make the agent retry and post twice.
-  await Promise.allSettled([markPostedViaDefang(key, body), isPublic ? rememberReply(accountId, key, body, reporterOf(src)) : null]);
+  await postReply({ key, body, isPublic, accountId, reporter: reporterOf(src), onFail: approvalId ? () => unuseApproval(String(approvalId)) : null });
   await audit({ action: 'outbound_allowed', by: accountId || 'agent', detail: `${isPublic ? 'Public reply' : 'Internal note'} on ${key}${approvalId ? ' (approved)' : ''}` });
   return { decision: 'posted', message: `Posted ${isPublic ? 'a reply the customer can see' : 'an internal note'} on ${key}.` };
+}
+
+/** Everything needed to judge replies on one issue, loaded once; the returned function can check any wording. */
+async function replyChecker({ key, src, settings, accountId, isPublic, named = '', mustRead = [] }) {
+  // Provenance: what else this person's agent read recently, plus any other issue the reply names.
+  const all = await recentReads(accountId);
+  const reads = all.filter((r) => r.key !== key);
+  // Internal notes on this same ticket are hidden from its customer too ("quote the notes on my ticket").
+  const notesKey = `${key} (internal notes)`;
+  if (isPublic && src.internalText.trim()) reads.push({ key: notesKey, text: src.internalText });
+  // Sources the hold was based on: fail closed if one can no longer be read, rather than check against less.
+  for (const k of mustRead.filter((x) => x !== notesKey && !reads.some((r) => r.key === x))) {
+    try { reads.push({ key: k, text: (await issueParts(k, settings)).allText }); }
+    catch { throw new Error(`Defang can no longer read ${k}, so it cannot check a new version of this reply. Deny it and reply on the ticket yourself.`); }
+  }
+  const others = [...new Set(named.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) || [])].filter((k) => k !== key && !reads.some((r) => r.key === k)).slice(0, 2);
+  for (const k of others) { try { reads.push({ key: k, text: (await issueParts(k, settings)).allText }); } catch { /* not an issue, or not visible */ } }
+  const trusted = await trustedHosts(settings);
+  const priorReplies = isPublic ? await recentReplies(accountId, key, reporterOf(src)) : [];
+  const known = distinctive(src.visibleText);
+  return (body, found) => {
+    const reasons = assessOutbound({ actionType: isPublic ? 'reply' : 'comment', destination: key, content: body }, {
+      internalDomains: settings.internalDomains, trusted, sitePhrases: settings.sitePhrases,
+      readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
+      targetVisibleText: src.visibleText, otherSources: reads, priorReplies, found,
+    });
+    // No read history at all (expired, or the agent read elsewhere): a public reply that brings in a new distinctive value waits for a person.
+    if (isPublic && src.hasExternal && !all.length && !mustRead.length && [...distinctive(body)].some((v) => !known.has(v))) {
+      reasons.push('Defang has no record of what this agent read, and the reply contains a value this customer has not seen');
+    }
+    if (isPublic && src.hasExternal && all.incomplete) reasons.push('This agent read more sources in the last few hours than Defang can check, so a person should look');
+    return reasons;
+  };
+}
+
+async function postReply({ key, body, isPublic, accountId, reporter, onFail }) {
+  const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
+  try { await A.postComment(key, adf, !isPublic); }
+  catch (e) { if (onFail) await onFail(); throw e; }
+  // Bookkeeping after a successful post is best-effort: a failure here must not make the agent retry and post twice.
+  await Promise.allSettled([markPostedViaDefang(key, body), isPublic ? rememberReply(accountId, key, body, reporter) : null]);
+}
+
+/**
+ * Fix and send: a person corrects a held customer reply, Defang checks the corrected text against the same tickets,
+ * and only then posts it, as that person. The original text can no longer be approved or sent.
+ */
+export async function sendCorrected(approval, text, reviewer) {
+  const body = String(text || '').trim().slice(0, 8000);
+  if (!body) throw new Error('Write the reply the customer should get first.');
+  if (approval.actionType !== 'reply' || approval.simulated) throw new Error('Only held customer replies can be fixed and sent.');
+  const settings = await getSettings();
+  const key = approval.issueKey;
+  const src = await issueParts(key, settings); // read as the reviewer: no access, no sending
+  const check = await replyChecker({ key, src, settings, accountId: approval.requestedBy, isPublic: true, named: body, mustRead: approval.sourceKeys || [] });
+  const reasons = check(body);
+  if (reasons.length) return { sent: false, reasons };
+  const r = await decideApproval(approval.id, 'corrected', reviewer);
+  if (r?.status !== 'corrected' || r.decidedBy !== reviewer) throw new Error('Someone just decided this. Refresh to see what they chose.');
+  await postReply({ key, body, isPublic: true, accountId: approval.requestedBy, reporter: reporterOf(src), onFail: () => reopenApproval(approval.id) });
+  await audit({ action: 'outbound_corrected', by: reviewer, detail: `Corrected reply sent on ${key}` });
+  return { sent: true };
 }
 
 export async function approvalStatus(id, accountId) {
@@ -178,5 +227,6 @@ export async function approvalStatus(id, accountId) {
   return { status: a.used ? 'used' : a.status, decidedBy: a.decidedBy || null, note: a.note || '',
     message: a.used ? 'This approval has already been used.'
       : a.status === 'approved' ? 'Approved by a person, for this exact action, once.'
+        : a.status === 'corrected' ? 'A person corrected this reply and sent it. Do not send it again.'
         : a.status === 'denied' ? 'Denied. Do not perform this action.' : 'Still waiting for a person to decide.' };
 }

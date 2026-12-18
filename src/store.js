@@ -136,6 +136,13 @@ export async function decideApproval(id, status, by, note) {
   await kvs.set(`approval:${id}`, next);
   return next;
 }
+/** If posting a corrected reply fails, put the held reply back so a person can try again. */
+export async function reopenApproval(id) {
+  const cur = await getApproval(id);
+  if (!cur) return;
+  await kvs.set(`approval:${id}`, { ...cur, status: 'pending', decidedBy: null, decidedAt: null });
+  await kvs.delete(`decided:${id}`).catch(() => {});
+}
 export async function useApproval(id, hash, accountId) {
   const cur = await getApproval(id);
   if (!cur || cur.status !== 'approved' || cur.used || cur.hash !== hash) return null;

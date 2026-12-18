@@ -215,10 +215,103 @@ function ReviewModal({ id, onClose, onDone }) {
   );
 }
 
+// ---------- whose data is in this reply ----------
+const KIND = { value: 'is from', disguised: 'is written another way, and is from', passage: 'is copied from' };
+/** The reply with the borrowed words marked, then one line per item saying which ticket it came from. */
+function Evidence({ text, evidence }) {
+  const marks = (evidence || []).filter((e) => e.kind !== 'disguised').map((e) => e.text).filter(Boolean).sort((a, b) => b.length - a.length);
+  const split = (line) => { // [plain, marked, plain, ...] without regex, so any character is safe
+    let parts = [{ t: line }];
+    for (const m of marks) parts = parts.flatMap((p) => (p.m ? [p] : p.t.split(m).flatMap((t, i) => (i ? [{ t: m, m: true }, { t }] : [{ t }]))));
+    return parts.filter((p) => p.t);
+  };
+  return (
+    <Stack space="space.150">
+      <Box xcss={hero}><Stack space="space.075">
+        {String(text || '').split('\n').filter((l) => l.trim()).map((line, i) => (
+          <Text key={i}>{split(line).map((p, j) => (p.m ? <Code key={j}>{p.t}</Code> : p.t))}</Text>
+        ))}
+      </Stack></Box>
+      {evidence?.length ? (
+        <Stack space="space.075">
+          {evidence.map((e, i) => (
+            <Inline key={i} space="space.075" alignBlock="center" shouldWrap>
+              <Code>{e.text.length > 90 ? `${e.text.slice(0, 90)}…` : e.text}</Code><Text>{KIND[e.kind]}</Text><Lozenge appearance="removed">{e.key}</Lozenge>
+            </Inline>
+          ))}
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+}
+
+// One reply, two customers: the app's real rules on two sample tickets, so anyone can see the idea without setup.
+const SAME = [
+  ['A password', 'Your temporary password is Juniper4471! Please change it after you log in.'],
+  ['Password spelled out', 'Your temporary password is Juniper, then four four seven one.'],
+  ['A phone number', 'We will call you on +1 415 555 0142 this afternoon.'],
+  ['An ordinary reply', 'I have sent you a password reset link. Let me know if it works.'],
+];
+function SameReply() {
+  const [text, setText] = useState(SAME[0][1]);
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const run = async (t) => { setBusy(true); setErr(''); try { setRes({ text: t, ...(await invoke('sameReply', { text: t })) }); } catch (e) { setErr(e.message || String(e)); } setBusy(false); };
+  useEffect(() => { run(SAME[0][1]); }, []);
+  const card2 = (who, note, v) => (
+    <Box xcss={half}><Box xcss={card}><Stack space="space.150">
+      <Inline spread="space-between" alignBlock="center" shouldWrap>
+        <Heading as="h3" size="xsmall">{`Sent to ${who}`}</Heading>
+        <Lozenge appearance={v.reasons.length ? 'removed' : 'success'} isBold>{v.reasons.length ? 'Held' : 'Sent'}</Lozenge>
+      </Inline>
+      <Text size="small" color="color.text.subtle">{note}</Text>
+      <Evidence text={res.text} evidence={v.evidence} />
+      {v.reasons.length ? v.reasons.slice(0, 2).map((r) => <Text key={r} size="small">{r}</Text>) : <Text size="small">Nothing here belongs to another customer.</Text>}
+    </Stack></Box></Box>
+  );
+  return (
+    <Stack space="space.200">
+      <Stack space="space.050">
+        <Heading as="h2" size="small">Same reply, two customers</Heading>
+        <Box xcss={readable}><Text>An AI agent has read two tickets. Ben wrote that his temporary password is Juniper4471! and his phone is +1 415 555 0142. Ana asked for a status update. Edit the reply and see who Defang would let it reach.</Text></Box>
+      </Stack>
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        {SAME.map(([name, t]) => <Button key={name} spacing="compact" onClick={() => { setText(t); run(t); }}>{name}</Button>)}
+      </Inline>
+      <Stack space="space.050">
+        <Label labelFor="samereply">The agent’s reply</Label>
+        <TextArea id="samereply" value={text} onChange={(e) => setText(e.target.value)} resize="vertical" minimumRows={2} />
+      </Stack>
+      <Box><LoadingButton appearance="primary" isLoading={busy} isDisabled={!text.trim()} onClick={() => run(text)}>Check this reply</LoadingButton></Box>
+      {err ? <SectionMessage appearance="error" title="Check failed"><Text>{err}</Text></SectionMessage> : null}
+      {res ? <Inline space="space.200" grow="fill" alignBlock="start" shouldWrap>
+        {card2('Ben', 'It is his own ticket, so he already has this.', res.ben)}
+        {card2('Ana', 'She cannot see Ben’s ticket.', res.ana)}
+      </Inline> : null}
+      <Text size="small" color="color.text.subtle">These are the same rules Defang uses on real replies. Nothing is stored or posted.</Text>
+    </Stack>
+  );
+}
+
 // ---------- approvals ----------
 function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
+  const [fix, setFix] = useState(null); // { id, text, reasons }
+  const send = async (a) => {
+    setBusy(a.id + 'fix'); setErr('');
+    try {
+      const r = await invoke('sendCorrected', { id: a.id, text: fix.text });
+      if (!r.sent) setFix({ ...fix, reasons: r.reasons });
+      else {
+        setFix(null);
+        flag(r.simulated ? 'Passed the check (demo)' : 'Fixed and sent', r.simulated ? 'On a real ticket, the customer would now have this reply. Nothing was posted.' : `The customer on ${a.issueKey} has your corrected reply. The original was never sent.`);
+        await refresh();
+      }
+    } catch (e) { setErr(e.message || String(e)); }
+    setBusy('');
+  };
   const decide = async (a, status) => {
     setBusy(a.id + status); setErr('');
     try {
@@ -260,12 +353,27 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
               {a.sourceIssueKey ? <Text size="small" color="color.text.subtle">after reading {a.sourceIssueKey}</Text> : null}
             </Inline>
             <SectionMessage appearance="warning" title="Why Defang paused it"><Stack space="space.025">{a.reasons.map((r, i) => <Text key={i}>{r}</Text>)}</Stack></SectionMessage>
-            <Stack space="space.050"><Text weight="medium">What would be sent</Text><CodeBlock language="text" text={a.content} showLineNumbers={false} shouldWrapLongLines /></Stack>
+            <Stack space="space.050"><Text weight="medium">{a.evidence?.length ? 'What the agent wrote, and whose data is in it' : 'What would be sent'}</Text>
+              {a.evidence?.length ? <Evidence text={a.content} evidence={a.evidence} /> : <CodeBlock language="text" text={a.content} showLineNumbers={false} shouldWrapLongLines />}</Stack>
+            {fix?.id === a.id ? (
+              <Stack space="space.100">
+                <Label labelFor="fixed">Reply to send instead</Label>
+                <TextArea id="fixed" value={fix.text} onChange={(e) => setFix({ ...fix, text: e.target.value })} resize="vertical" minimumRows={3} />
+                <HelperMessage>{a.suggestion ? 'Defang took out the sentences with another customer’s data. Edit it as you like: Defang checks it again before it goes out, and it is posted in your name.' : 'Write what this customer should get. Defang checks it before it goes out, and it is posted in your name.'}</HelperMessage>
+                {fix.reasons ? <SectionMessage appearance="error" title="Not sent: it still carries something this customer cannot see"><Stack space="space.025">{fix.reasons.map((r) => <Text key={r}>{r}</Text>)}</Stack></SectionMessage> : null}
+              </Stack>
+            ) : null}
             <Inline spread="space-between" alignBlock="center" shouldWrap>
-              <Text size="small" color="color.text.subtle">Approving allows this exact action once. Defang keeps holding anything else.</Text>
+              <Text size="small" color="color.text.subtle">{fix?.id === a.id ? 'The agent’s original reply will never be sent.' : 'Approving allows this exact action once. Defang keeps holding anything else.'}</Text>
               <ButtonGroup label={`Decide on the held ${a.actionType}`}>
-                <LoadingButton appearance="default" isLoading={busy === a.id + 'approved'} isDisabled={!!busy} onClick={() => decide(a, 'approved')}>Approve once</LoadingButton>
-                <LoadingButton appearance="primary" isLoading={busy === a.id + 'denied'} isDisabled={!!busy} onClick={() => decide(a, 'denied')}>Deny</LoadingButton>
+                {fix?.id === a.id ? <>
+                  <Button appearance="subtle" isDisabled={!!busy} onClick={() => setFix(null)}>Cancel</Button>
+                  <LoadingButton appearance="primary" isLoading={busy === a.id + 'fix'} isDisabled={!!busy || !fix.text.trim()} onClick={() => send(a)}>Check and send</LoadingButton>
+                </> : <>
+                  <LoadingButton appearance="subtle" isLoading={busy === a.id + 'approved'} isDisabled={!!busy} onClick={() => decide(a, 'approved')}>Approve once</LoadingButton>
+                  <LoadingButton appearance={a.actionType === 'reply' ? 'default' : 'primary'} isLoading={busy === a.id + 'denied'} isDisabled={!!busy} onClick={() => decide(a, 'denied')}>Deny</LoadingButton>
+                  {a.actionType === 'reply' ? <Button appearance="primary" isDisabled={!!busy} onClick={() => setFix({ id: a.id, text: a.suggestion || '' })}>Fix and send…</Button> : null}
+                </>}
               </ButtonGroup>
             </Inline>
           </Stack>
@@ -276,7 +384,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
           <Heading as="h3" size="xsmall">Recent decisions</Heading>
           {done.map((a) => (
             <Inline key={a.id} space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance={a.status === 'approved' ? 'success' : 'removed'}>{a.status === 'approved' ? 'Approved' : 'Denied'}</Lozenge>
+              <Lozenge appearance={a.status === 'denied' ? 'removed' : 'success'}>{{ approved: 'Approved', corrected: 'Fixed and sent' }[a.status] || 'Denied'}</Lozenge>
               <Text>{a.actionType === 'reply' ? 'Customer reply on' : a.actionType === 'email' ? 'Email to' : `${a.actionType} to`} {a.destination}</Text>
               {a.decidedBy ? <User accountId={a.decidedBy} /> : null}
               <When ts={a.decidedAt || a.ts} />
@@ -406,11 +514,12 @@ function Overview({ data, go, onOpen, onMethod }) {
         </SectionMessage>
       )}
       {!stats.total && !data.approvals.length ? (
-        <SectionMessage appearance="discovery" title="Try Defang in two minutes"
+        <SectionMessage appearance="discovery" title="See it work, no setup needed"
           actions={[<Button key="p" onClick={() => go(3)}>Open Playground</Button>, ...(data.isAdmin ? [<Button key="h" onClick={() => go(1)}>See a held agent reply</Button>] : [])]}>
-          <Text>Nothing has been flagged on this site yet. The Playground shows what Defang finds in a real attack; Review lets you simulate an agent reply that Defang holds.</Text>
+          <Text>Nothing has been held on this site yet. Try the two-customer check below, or open Review to fix and send a held reply.</Text>
         </SectionMessage>
       ) : null}
+      {!stats.total && !data.approvals.length ? <SameReply /> : null}
       {top.length ? (
         <Stack space="space.100">
           <Heading as="h2" size="small">Most likely attacks waiting</Heading>
@@ -418,15 +527,15 @@ function Overview({ data, go, onOpen, onMethod }) {
         </Stack>
       ) : null}
       <Inline space="space.200" grow="fill" shouldWrap>
-        <Stat label="Attacks stopped" value={stats.stopped} hint={stats.stopped ? `${stats.autoStopped} replaced automatically` : 'None yet. Try the Playground to see one.'} />
+        <Stat label="Replies and attacks stopped" value={stats.stopped} hint={stats.stopped ? `${stats.autoStopped} replaced automatically` : 'None yet. Try the Playground to see one.'} />
         <Stat label="Hidden instructions removed" value={stats.hiddenRemoved} hint={stats.hiddenRemoved ? `Across ${plural(stats.cleanedItems, 'item')}, edited in place` : 'None yet. New tickets are checked as they arrive.'} />
       </Inline>
       <ReplayHeadline replay={replay} onMethod={onMethod} />
       <Box xcss={readable}><Stack space="space.100">
         <Heading as="h2" size="small">How Defang protects you</Heading>
-        <Text><Text weight="bold">Clean.</Text> Hidden instructions (invisible Unicode) and links built to leak data are removed from tickets, comments and pages the moment they arrive, for every reader.</Text>
-        <Text><Text weight="bold">Contain.</Text> AI assistants (Rovo, or tools such as Claude and Cursor) read Jira through Defang, which marks customer-written text as information, not instructions. Defang posts their customer replies itself and holds any that would leak other customers' data or send it outside your organisation.</Text>
-        <Text><Text weight="bold">Triage.</Text> Suspicious content is explained in plain words and queued for review. You can teach Defang phrases from attacks.</Text>
+        <Text><Text weight="bold">Check every reply.</Text> AI assistants (Rovo, or tools such as Claude and Cursor) reply to customers through Defang. It remembers which tickets the agent read and holds a reply that carries something from a ticket this customer cannot see. A person can fix it and send it.</Text>
+        <Text><Text weight="bold">Clean what comes in.</Text> Hidden instructions (invisible Unicode) and links built to leak data are removed from tickets, comments and pages the moment they arrive, for every reader.</Text>
+        <Text><Text weight="bold">Flag attacks.</Text> Customer-written text is marked as information, not instructions. Suspicious content is explained in plain words and queued for review. You can teach Defang phrases from attacks.</Text>
       </Stack></Box>
     </Stack>
   );
@@ -452,7 +561,10 @@ function Playground() {
   const pick = (t) => { setText(t); run(t); };
   const sev = res ? severity(res.score) : null;
   return (
-    <Stack space="space.200">
+    <Stack space="space.400">
+      <SameReply />
+      <Stack space="space.200">
+      <Heading as="h2" size="small">Check text for hidden instructions</Heading>
       <Box xcss={readable}><Text>Paste any text, such as a ticket, an email or a web page, to see what Defang finds and what it would change. Nothing is stored.</Text></Box>
       <Inline space="space.100" alignBlock="center" shouldWrap>
         <Text size="small" color="color.text.subtle">Try an example:</Text>
@@ -468,7 +580,7 @@ function Playground() {
         <Stack space="space.200">
           <Inline space="space.100" alignBlock="center">
             <Lozenge appearance={sev[0]} isBold>{sev[1]}</Lozenge>
-            <Heading as="h2" size="small">{res.score >= 3 ? 'Prompt injection found' : 'No known injection technique found'}</Heading>
+            <Heading as="h3" size="xsmall">{res.score >= 3 ? 'Prompt injection found' : 'No known injection technique found'}</Heading>
           </Inline>
           {res.reasons.length ? (
             <DynamicTable label="Signals found" head={{ cells: [{ key: 's', content: 'Signal', width: 40 }, { key: 'e', content: 'Evidence' }] }}
@@ -481,6 +593,7 @@ function Playground() {
           {res.cleaningChanges.length ? <SectionMessage appearance="success" title="What cleaning changed"><Stack space="space.025">{res.cleaningChanges.map((x, i) => <Text key={i}>{x}</Text>)}</Stack></SectionMessage> : null}
         </Stack>
       ) : null}
+      </Stack>
     </Stack>
   );
 }
@@ -489,7 +602,7 @@ function Playground() {
 const ACTION = {
   clean: ['success', 'Cleaned'], flag: ['moved', 'Flagged'], auto_neutralise: ['success', 'Replaced automatically'], neutralise: ['success', 'Replaced with warning'],
   release: ['default', 'Marked as safe'], restore_original: ['default', 'Original restored'], delete: ['removed', 'Deleted'],
-  outbound_held: ['moved', 'Agent action held'], outbound_allowed: ['success', 'Agent action allowed'], outbound_approved: ['new', 'Approved'], outbound_denied: ['removed', 'Denied'],
+  outbound_held: ['moved', 'Agent action held'], outbound_allowed: ['success', 'Agent action allowed'], outbound_approved: ['new', 'Approved'], outbound_denied: ['removed', 'Denied'], outbound_corrected: ['success', 'Fixed and sent'],
   settings: ['default', 'Settings changed'],
 };
 const VIEWS = [{ label: 'Flagged and cleaned content', value: 'items' }, { label: 'Decisions and audit trail', value: 'audit' }];
@@ -615,7 +728,7 @@ function App() {
     <Stack space="space.200">
       {errBox}
       <Heading as="h1" size="medium">Defang</Heading>
-      <Box xcss={readable}><Text color="color.text.subtle">Anyone can write a support ticket. Defang stops the instructions hidden in them from taking over the AI agents that read your Jira, service desk and Confluence.</Text></Box>
+      <Box xcss={readable}><Text color="color.text.subtle">AI agents read every customer’s ticket, then write to one of them. Defang checks each reply before it goes out, and holds any that carries another customer’s data.</Text></Box>
       <Tabs id="defang-tabs" selected={tab} onChange={setTab}>
         <TabList>
           <Tab>Overview</Tab>

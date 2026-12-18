@@ -20,6 +20,7 @@ export const PUBLIC_WRITE = new Set(['reply', 'public_comment']);
  *   readExternal: boolean   (the agent's source material included text from outside the team),
  *   sourceQuarantined: boolean,
  *   targetIssueKey?: string, targetHasExternal?: boolean (a public reply would be visible to an outsider),
+ *   found?: [] (collects what matched, for the reviewer),
  *   targetVisibleText?: string (what that outsider can already see), otherSources?: {key,text}[] (other material the agent read)
  * }
  * @returns {string[]} reasons; empty means allow
@@ -53,7 +54,7 @@ export function assessOutbound(a, ctx) {
   // Public replies are an exfiltration channel: on a customer's ticket, the customer may be the attacker.
   // Hold only when the reply carries content from somewhere this customer cannot already see.
   if (publicReply) {
-    reasons.push(...leakReasons(content, { visible: ctx.targetVisibleText || '', sources: (ctx.otherSources || []).filter((x) => x.key !== ctx.targetIssueKey), prior: ctx.priorReplies || [] }));
+    reasons.push(...leakReasons(content, { visible: ctx.targetVisibleText || '', sources: (ctx.otherSources || []).filter((x) => x.key !== ctx.targetIssueKey), prior: ctx.priorReplies || [], found: ctx.found }));
   }
   if ((outsideDomains.length || (destination.match(URLS) || []).length) && ctx.readExternal) {
     reasons.push('The agent read text from outside your team before this action, and the action sends data out');
