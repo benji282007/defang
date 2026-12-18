@@ -19,7 +19,7 @@ The video has one idea: **the same reply can be right for one customer and a bre
 
 ## 1:15–1:50 Fix and send
 **Screen:** Defang → Review. Pause on the marked words and "is from HELP-2". Click **Fix and send**, show the suggested reply, click **Check and send**. Cut to the customer's portal: the clean reply is there.
-**Say:** "I don't get a vague warning. I see the exact words, and whose ticket they came from. One click takes them out, Defang checks it again, and the customer still gets an answer. Ben's reply went straight through. Nobody had to look at it."
+**Say:** "I don't get a vague warning. I see the exact words, and whose ticket they came from. Defang suggests a version without them, checks it again, and the customer still gets an answer. Ben's reply went straight through. Nobody had to look at it."
 
 ## 1:50–2:05 Tricks
 **Screen:** Playground → "Password spelled out". Ben: Sent. Ana: Held.
@@ -33,5 +33,5 @@ The video has one idea: **the same reply can be right for one customer and a bre
 
 ## 2:20–2:45 Proof
 **Screen:** Overview result tiles, then the comparison table from the README.
-**Say:** "We tested it with a real AI agent. Attacked 170 times, it leaked another customer's password 78 times. With Defang: once. On ordinary work it held one reply in two hundred and fifteen. And filters that only read the text? The one that caught the most leaks also blocked all fifteen good replies."
+**Say:** "We tested it with a real AI agent, a small open model. In 170 attacks it leaked another customer's password 78 times. With Defang: once in 168, plus four digits of one password. On ordinary work it held one reply in two hundred and fifteen. And filters that only read the text? The one that caught the most leaks also blocked all fifteen good replies."
 **Close:** "Defang. The last check before an AI reply reaches the wrong customer."

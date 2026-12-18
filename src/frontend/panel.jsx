@@ -25,6 +25,19 @@ function Panel() {
   if (!key) return <Text>Open an issue to see Defang’s check.</Text>;
   if (!d) return <Spinner label="Checking this issue" />;
   const url = consoleUrl(ctx);
+  if (!d.heldReplies) return <Content d={d} url={url} />;
+  return (
+    <Stack space="space.200">
+      <SectionMessage appearance="warning" title={d.heldReplies === 1 ? 'A reply to this customer is held' : `${d.heldReplies} replies to this customer are held`}>
+        <Text>An AI agent wrote it, and Defang stopped it before it was sent. Someone needs to fix and send it, or answer the customer directly.</Text>
+        {url ? <Link href={url}>Open Review in Defang</Link> : <Text size="small">Open Defang from the Apps menu, then Review.</Text>}
+      </SectionMessage>
+      <Content d={d} url={url} />
+    </Stack>
+  );
+}
+
+function Content({ d, url }) {
   if (!d.items.length && !d.seen) {
     return (
       <Stack space="space.050">
@@ -36,7 +49,7 @@ function Panel() {
   if (!d.items.length) {
     return (
       <Stack space="space.050">
-        <Inline space="space.100" alignBlock="center"><Lozenge appearance="success">Clean</Lozenge><Text size="small">No injection found</Text></Inline>
+        <Inline space="space.100" alignBlock="center"><Lozenge appearance="success">Clean</Lozenge><Text size="small">No hidden instructions found</Text></Inline>
         <Text size="small" color="color.text.subtle">Checked the description and {plural(Math.max(0, d.checked - 1), 'comment')}. Agents using Defang read text written by customers here as data only.</Text>
       </Stack>
     );

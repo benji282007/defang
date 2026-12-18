@@ -185,7 +185,9 @@ R.define('issueStatus', async (req) => {
   for (let i = 0; i < refs.length; i += 10) items.push(...(await Promise.all(refs.slice(i, i + 10).map((r) => S.itemForRef(r)))).filter(Boolean));
   // Has Defang processed this issue at all? (It may predate the install.)
   const seen = items.length > 0 || (await Promise.all(refs.slice(0, 10).map((r) => kvs.get(`seen:${r}`)))).some(Boolean);
-  return { key, checked: refs.length, items, seen };
+  // Customer replies waiting for a person. Only the count: what they carry is for the requester and admins, in Review.
+  const heldReplies = await S.heldRepliesOn(issue.key);
+  return { key, checked: refs.length, items, seen, heldReplies };
 });
 
 // ---------- attack replay results (measured offline on a free local model, see scripts/replay-local.mjs) ----------

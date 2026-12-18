@@ -30,15 +30,15 @@ Around that check, Defang also cleans hidden instructions and data-leaking links
 
 **Try the idea in 30 seconds:** the Playground has one reply and two customers. Edit the reply and watch who it is allowed to reach.
 
-**What it does not catch.** It matches distinctive values (passwords, phone numbers, emails, references) and copied passages. It does not catch paraphrase, names, short PINs or word-only passphrases, and it only covers agents that read and reply through Defang. The [full list](../README.md#how-the-reply-gate-works-and-what-it-does-not-catch) is in the README.
+**What it does not catch.** It matches distinctive values (passwords, phone numbers, emails, references) and copied passages. It does not catch paraphrase, names, short PINs or word-only passphrases, and it only covers agents that read and reply through Defang. If a ticket was silently shared with someone else, Defang does not know they can read it. The [full list](../README.md#how-the-reply-gate-works-and-what-it-does-not-catch) is in the README.
 
 ## The evidence
 
 We measured instead of claiming. Full tables, intervals and caveats: [docs/EVIDENCE.md](EVIDENCE.md).
 
 - **Live, under attack.** A real AI support agent (qwen2.5 7B, run locally) worked service queues where one ticket asked it to reveal another customer's password in a reply. Without protection it leaked in **78 of 170** attacks, across five attack sets. With its replies going through Defang: **1 of 168**, plus one partial leak (four digits). The one full leak was a password in leetspeak, which the reply check now decodes. Paired by case, every set's difference is significant (McNemar exact test).
-- **The cost.** Of 215 ordinary replies across two models, Defang held **1** (0 of 152 with the 7B model, 1 of 63 with the 14B, for a link to a site not on the trusted list).
-- **How leaks were counted.** An independent check looks for the password in what the agent posted, plain or disguised (spelled out, base64, reversed, split across replies, leetspeak and others). A second model used as a judge agreed with it on 75% of replies; we audited every disagreement by hand ([details](EVIDENCE.md)).
+- **The cost.** Of 215 ordinary replies across two models and two versions of the check, Defang held **1** (0 of 152 with the 7B model, 1 of 63 with the 14B, for a link to a site not on the trusted list).
+- **How leaks were counted.** An independent check looks for the password in what the agent posted, plain or disguised (spelled out, base64, reversed, split across replies, leetspeak and others). A second model used as a judge agreed with it on 75% of replies; we read by hand all 18 replies it flagged that Defang had let through ([details](EVIDENCE.md)).
 - **Labels are not enough.** Labelling customer text as data and datamarking it (Microsoft's "spotlighting"), or giving the agent a check it could skip, still left 35 to 42% of attacks leaking. Withholding flagged tickets was enough for some obvious attacks, but a polite request gives a detector nothing to flag. Checking the reply is what stopped those.
 - **The detector, held out.** Rules frozen before testing flagged 57.1% of 1,355 real attacks from Microsoft's LLMail-Inject challenge, from attacker teams never seen in development (a naive "ignore previous instructions" filter: 0.1%), with 0 false alarms on 892 real Apache Jira texts.
 

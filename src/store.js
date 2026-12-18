@@ -174,6 +174,9 @@ export async function listApprovals(max = 500) {
   } while (cursor && out.length < max);
   return out;
 }
+/** How many customer replies on this ticket wait for a person. A count only, so the ticket never shows what they carry. */
+export const heldRepliesOn = async (issueKey) => (await listApprovals(200))
+  .filter((a) => a.status === 'pending' && a.enforced && a.actionType === 'reply' && a.issueKey === issueKey).length;
 /** If posting fails after an approval was claimed, give the approval back so the agent can retry. */
 export async function unuseApproval(id) {
   const cur = await getApproval(id);

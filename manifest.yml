@@ -171,8 +171,8 @@ modules:
   rovo:agent:
     - key: defang-guard
       name: Defang Guard
-      description: Answers customers from your tickets, and never sends one customer
-        another customer's data.
+      description: Answers customers from your tickets, and checks each reply for other
+        customers' data before it goes out.
       prompt: resource:prompts;agent-prompt.txt
       conversationStarters:
         - Safely summarise the newest open service request

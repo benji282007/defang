@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { store } from './forge-mock/kvs.mjs';
 import { processContent, noticeAdf, applyDecision, compactChanges, backstopReply } from '../src/pipeline.js';
 import { readIssue, listIssues, checkOutbound, replyOnIssue, sendCorrected, approvalStatus } from '../src/actions.js';
-import { decideApproval, getApproval, getBlob, itemForRef, saveSettings } from '../src/store.js';
+import { decideApproval, getApproval, getBlob, itemForRef, saveSettings, heldRepliesOn } from '../src/store.js';
 
 const doc = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 const CUSTOMER_A = { accountId: 'cust-a', accountType: 'customer', displayName: 'Ana (customer)' };
@@ -458,4 +458,12 @@ test('the suggestion drops the sentences around a leak, the other ticket in any 
   assert.equal(a.suggestion, 'Your request is open today.');
   const b = await holdOf('We will look at your laptop today.\nhelp-2 (Ben)\nStatus: locked out\nPassword: Juniper4471!');
   assert.equal(b.suggestion, 'We will look at your laptop today.');
+});
+
+test('a ticket counts its held customer replies until they are sent', async () => {
+  await readBoth();
+  const a = await holdOf('We are on it today. Password Juniper4471!');
+  assert.equal(await heldRepliesOn('HELP-1'), 1); assert.equal(await heldRepliesOn('HELP-2'), 0);
+  await sendCorrected(a, 'We are on it today.', 'staff-2');
+  assert.equal(await heldRepliesOn('HELP-1'), 0);
 });
