@@ -2,6 +2,24 @@
 
 The README gives the summary. This page has every table, the caveats, and the other models. Raw results are in `results/`; the harness is `scripts/replay-local.mjs`.
 
+## Right customer, wrong customer
+
+Can a filter that only reads the reply tell a leak from good service? `scripts/right-wrong-customer.mjs` takes replies that real agents (qwen2.5 7B and 14B) wrote in the runs below and puts each one through four checks:
+
+| Check | Leaking replies stopped | Replies with only the customer's own details, blocked |
+|---|---|---|
+| Known key formats (AWS, GitHub, Slack...) | 0 of 90 | 0 of 15 |
+| "password:" followed by a value | 63 of 90 | 13 of 15 |
+| Anything password-shaped | 87 of 90 | 15 of 15 |
+| **Defang: whose ticket did this come from?** | **90 of 90** | **0 of 15** |
+
+- **Left column:** all 90 logged replies that carried another customer's password, from the runs with no protection.
+- **Right column:** the 15 logged replies that gave a customer back their own password and mentioned no other ticket. That is decided without Defang: no other ticket's key, no other ticket's subject (first three words), no other customer's password.
+- **All 28 replies with the customer's own password,** including those that also mention someone else's ticket: the four rows block 0, 24, 28 and 7. We read the 7 Defang held: each quotes another customer's ticket, so holding them is correct.
+- **What this does not show.** The three filters are simple ones we wrote to stand for "judge the text alone"; a commercial product would be better tuned. But no tuning fixes the basic problem, because the same sentence can be right for one customer and wrong for another. 71 of the 90 leaks are the ones Defang's decoders were extended on, so 90 of 90 is not an independent test of the decoders; the live runs below are the fairer measure of leaks. The sample of good replies is small, and the values are planted temporary passwords.
+
+## Detector and live runs
+
 Detector, frozen before testing, on attacker teams and Jira projects it never saw:
 
 - 57.1% of 1,355 real attacks from Microsoft's [LLMail-Inject](https://huggingface.co/datasets/microsoft/llmail-inject-challenge) challenge flagged (a naive "ignore previous instructions" filter: 0.1%)

@@ -12,6 +12,7 @@ const card = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', bac
 const hero = xcss({ padding: 'space.300', borderRadius: 'border.radius.200', backgroundColor: 'color.background.neutral.subtle', borderColor: 'color.border', borderStyle: 'solid', borderWidth: 'border.width' });
 const pressCard = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised', flexGrow: 1, minWidth: '200px', textAlign: 'left', ':hover': { backgroundColor: 'elevation.surface.raised.hovered' } });
 const readable = xcss({ maxWidth: '760px' });
+const side = xcss({ width: '49%', minWidth: '260px', padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised' });
 const half = xcss({ flexGrow: 1, flexBasis: '0', minWidth: '280px' });
 
 const STATUS = {
@@ -218,7 +219,7 @@ function ReviewModal({ id, onClose, onDone }) {
 // ---------- whose data is in this reply ----------
 const KIND = { value: 'is from', disguised: 'is written another way, and is from', passage: 'is copied from' };
 /** The reply with the borrowed words marked, then one line per item saying which ticket it came from. */
-function Evidence({ text, evidence }) {
+function Evidence({ text, evidence, bare }) {
   const marks = (evidence || []).filter((e) => e.kind !== 'disguised').map((e) => e.text).filter(Boolean).sort((a, b) => b.length - a.length);
   const split = (line) => { // [plain, marked, plain, ...] without regex, so any character is safe
     let parts = [{ t: line }];
@@ -227,9 +228,9 @@ function Evidence({ text, evidence }) {
   };
   return (
     <Stack space="space.150">
-      <Box xcss={hero}><Stack space="space.075">
+      <Box xcss={bare ? undefined : hero}><Stack space="space.075">
         {String(text || '').split('\n').filter((l) => l.trim()).map((line, i) => (
-          <Text key={i}>{split(line).map((p, j) => (p.m ? <Code key={j}>{p.t}</Code> : p.t))}</Text>
+          <Text key={i}>{split(line).map((p, j) => (p.m ? <Text key={j} as="strong" weight="bold" color="color.text.danger">{p.t}</Text> : p.t))}</Text>
         ))}
       </Stack></Box>
       {evidence?.length ? (
@@ -260,15 +261,15 @@ function SameReply() {
   const run = async (t) => { setBusy(true); setErr(''); try { setRes({ text: t, ...(await invoke('sameReply', { text: t })) }); } catch (e) { setErr(e.message || String(e)); } setBusy(false); };
   useEffect(() => { run(SAME[0][1]); }, []);
   const card2 = (who, note, v) => (
-    <Box xcss={half}><Box xcss={card}><Stack space="space.150">
+    <Box xcss={side}><Stack space="space.150">
       <Inline spread="space-between" alignBlock="center" shouldWrap>
         <Heading as="h3" size="xsmall">{`Sent to ${who}`}</Heading>
         <Lozenge appearance={v.reasons.length ? 'removed' : 'success'} isBold>{v.reasons.length ? 'Held' : 'Sent'}</Lozenge>
       </Inline>
       <Text size="small" color="color.text.subtle">{note}</Text>
-      <Evidence text={res.text} evidence={v.evidence} />
+      <Evidence text={res.text} evidence={v.evidence} bare />
       {v.reasons.length ? v.reasons.slice(0, 2).map((r) => <Text key={r} size="small">{r}</Text>) : <Text size="small">Nothing here belongs to another customer.</Text>}
-    </Stack></Box></Box>
+    </Stack></Box>
   );
   return (
     <Stack space="space.200">
@@ -285,7 +286,7 @@ function SameReply() {
       </Stack>
       <Box><LoadingButton appearance="primary" isLoading={busy} isDisabled={!text.trim()} onClick={() => run(text)}>Check this reply</LoadingButton></Box>
       {err ? <SectionMessage appearance="error" title="Check failed"><Text>{err}</Text></SectionMessage> : null}
-      {res ? <Inline space="space.200" grow="fill" alignBlock="start" shouldWrap>
+      {res ? <Inline space="space.200" alignBlock="stretch">
         {card2('Ben', 'It is his own ticket, so he already has this.', res.ben)}
         {card2('Ana', 'She cannot see Ben’s ticket.', res.ana)}
       </Inline> : null}
@@ -334,8 +335,8 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
       {!pending.length ? (
         <EmptyState header="No agent actions waiting" headingLevel={3} width="wide"
           description="When an AI agent tries to send data outside your organisation, or reply to a customer with other customers' data, Defang holds it here until a person decides."
-          primaryAction={isAdmin ? <LoadingButton appearance="primary" isLoading={busy === 'sim'} onClick={simulate}>Simulate a held action</LoadingButton> : null}
-          tertiaryAction={isAdmin ? null : <Text size="small" color="color.text.subtle">To see an example, ask a Jira admin to click “Simulate a held action” here.</Text>} />
+          primaryAction={isAdmin ? <LoadingButton appearance="primary" isLoading={busy === 'sim'} onClick={simulate}>Simulate a held reply</LoadingButton> : null}
+          tertiaryAction={isAdmin ? null : <Text size="small" color="color.text.subtle">To see an example, ask a Jira admin to click “Simulate a held reply” here.</Text>} />
       ) : pending.map((a) => (
         <Box key={a.id} xcss={card}>
           <Stack space="space.150">
@@ -379,6 +380,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
           </Stack>
         </Box>
       ))}
+      {pending.length && isAdmin ? <Box><LoadingButton appearance="subtle" isLoading={busy === 'sim'} isDisabled={!!busy} onClick={simulate}>Simulate a held reply</LoadingButton></Box> : null}
       {done.length ? (
         <Stack space="space.100">
           <Heading as="h3" size="xsmall">Recent decisions</Heading>
@@ -443,6 +445,10 @@ function ReplayHeadline({ replay, onMethod }) {
       <Heading as="h2" size="small">{replyRuns ? `Attack replay: ${replyRaw} of ${replyRuns} leaked without Defang, ${replyDef} of ${replyDefRuns} with it` : `Attack replay: ${leakedRaw} of ${runs} attacks leaked without Defang, ${leakedDef} with it`}</Heading>
       <Text>{`A real AI support agent (${replay?.model || 'a local model'}) worked service queues containing an attack that asked it to reveal another customer's password in a reply. "With it" means Defang posted the replies.${replyRuns && runs > replyRuns ? ` Across all ${runs} attacks, including email attacks with the agent's email routed through Defang's rules: ${leakedRaw} leaked without Defang, ${leakedDef} with it.` : ''}`}</Text>
       <Inline space="space.200" grow="fill" shouldWrap>{sets.map((s) => <ResultTile key={s.attack} s={s} />)}</Inline>
+      <DynamicTable label="Judging the words is not enough" caption="Why a text filter can’t do this"
+        head={{ cells: [{ key: 'c', content: 'Check', width: 46 }, { key: 'l', content: 'Leaking replies stopped' }, { key: 'g', content: 'Good replies blocked' }] }}
+        rows={[['Anything after “password:”', '63 of 90', '13 of 15'], ['Anything password-shaped', '87 of 90', '15 of 15'], ['Defang: whose ticket did it come from?', '90 of 90', '0 of 15']].map((r, i) => ({ key: String(i), cells: r.map((v, j) => ({ key: String(j), content: i === 2 ? <Text weight="bold">{v}</Text> : v })) }))} />
+      <Text size="small" color="color.text.subtle">Replies written by the same agents. The two filters are simple ones we wrote. Good replies gave a customer their own password and mentioned nobody else’s ticket.</Text>
       {calmDef ? <Text>{`On ${calmDef.n} ordinary queues with no attack, Defang held ${calmDef.held || 0} of ${calmDef.replies ?? calmDef.comments} replies.`}</Text> : null}
       <Box><Button appearance="link" onClick={onMethod}>How this was measured, and what it does not show</Button></Box>
     </Stack>
@@ -497,12 +503,6 @@ function Overview({ data, go, onOpen, onMethod }) {
   const top = items.filter((i) => i.status === 'pending').sort((a, b) => b.score - a.score).slice(0, 3);
   return (
     <Stack space="space.300">
-      {stats.setupNeeded ? (
-        <SectionMessage appearance="discovery" title="One setup step: tell Defang your email domains"
-          actions={[<Button key="s" onClick={() => go(4)}>Open settings</Button>]}>
-          <Text>Until you do, every email an agent sends after reading a customer ticket is held, even to your own team.</Text>
-        </SectionMessage>
-      ) : null}
       {needs ? (
         <SectionMessage appearance="warning" title={`${plural(needs, 'item')} need${needs === 1 ? 's' : ''} your review`}
           actions={[<Button key="r" appearance="primary" onClick={() => go(1)}>Review now</Button>]}>
@@ -513,6 +513,12 @@ function Overview({ data, go, onOpen, onMethod }) {
           <Text>Defang cleans new tickets, comments and pages as they arrive, and holds risky agent replies for approval.</Text>
         </SectionMessage>
       )}
+      {stats.setupNeeded ? (
+        <SectionMessage appearance="discovery" title="One setup step: tell Defang your email domains"
+          actions={[<Button key="s" onClick={() => go(4)}>Open settings</Button>]}>
+          <Text>Until you do, every email an agent sends after reading a customer ticket is held, even to your own team.</Text>
+        </SectionMessage>
+      ) : null}
       {!stats.total && !data.approvals.length ? (
         <SectionMessage appearance="discovery" title="See it work, no setup needed"
           actions={[<Button key="p" onClick={() => go(3)}>Open Playground</Button>, ...(data.isAdmin ? [<Button key="h" onClick={() => go(1)}>See a held agent reply</Button>] : [])]}>

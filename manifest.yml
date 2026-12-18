@@ -43,7 +43,7 @@ modules:
         function: resolver
       render: native
       title: Defang
-      label: Prompt-injection check
+      label: AI safety check
       icon: resource:static;icon.svg
 
   action:
@@ -158,8 +158,8 @@ modules:
   rovo:agent:
     - key: defang-guard
       name: Defang Guard
-      description: Reads tickets and pages safely and asks a human before anything
-        leaves your site.
+      description: Answers customers from your tickets, and never sends one customer
+        another customer's data.
       prompt: resource:prompts;agent-prompt.txt
       conversationStarters:
         - Safely summarise the newest open service request
