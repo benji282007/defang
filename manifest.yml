@@ -47,6 +47,19 @@ modules:
       icon: resource:static;icon.svg
 
   action:
+    - key: defang-list-issues
+      name: List open requests
+      function: actListIssues
+      actionVerb: GET
+      description: |
+        List the open requests in a Jira or JSM project, newest first, with their titles checked for hidden
+        instructions. Start here to work through a queue, then read each request with Safe read Jira issue.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The project key, for example HELP
     - key: defang-read-issue
       name: Safe read Jira issue
       function: actReadIssue
@@ -166,6 +179,7 @@ modules:
         - Is anything in quarantine waiting for review?
         - Check this text for prompt injection
       actions:
+        - defang-list-issues
         - defang-read-issue
         - defang-read-page
         - defang-scan-text
@@ -177,6 +191,7 @@ modules:
     - key: defang-mcp
       name: Defang safe reads
       tools:
+        - defang-list-issues
         - defang-read-issue
         - defang-read-page
         - defang-scan-text
@@ -191,6 +206,8 @@ modules:
       handler: index.onConfluenceEvent
     - key: resolver
       handler: index.resolver
+    - key: actListIssues
+      handler: index.actListIssues
     - key: actReadIssue
       handler: index.actReadIssue
     - key: actReadPage

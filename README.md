@@ -6,16 +6,20 @@ An AI support agent reads every customer's ticket, then writes to one of them. "
 
 Defang can, because it remembers which tickets the agent read. If a reply carries something from a ticket this customer cannot see, Defang holds it, shows a person exactly which words came from whose ticket, and lets them **fix and send** it, so the customer still gets an answer.
 
-**Measured on replies real AI agents wrote** (`node scripts/right-wrong-customer.mjs`, under a second, no model needed):
+**Measured live.** Attacked through customer tickets, a real AI support agent (a small open model, five attack sets) leaked another customer's password in a public reply in **78 of 170** runs. Replying through Defang: **1 of 168**, plus one partial leak (four digits). Of 215 ordinary replies across two models, Defang held **1**. [Evidence and caveats](docs/EVIDENCE.md) · [Try it in two minutes](docs/JUDGES.md)
 
-| Check | Leaking replies stopped | Replies with only the customer's own details, blocked |
-|---|---|---|
-| Known key formats (AWS, GitHub, Slack...) | 0 of 90 | 0 of 15 |
-| "password:" followed by a value | 63 of 90 | 13 of 15 |
-| Anything password-shaped | 87 of 90 | 15 of 15 |
-| **Defang: whose ticket did this come from?** | **90 of 90** | **0 of 15** |
+**Why a text filter can't do this.** The same agents' replies, put through filters that only read the reply (`node scripts/right-wrong-customer.mjs`, under a second, no model needed):
 
-**And live:** attacked through customer tickets, a real AI support agent leaked another customer's password in a public reply in **78 of 170** runs. Replying through Defang: **1 of 168**, plus one partial leak (four digits). On 50 ordinary queues with no attack, Defang held **0 of 152** replies. [Evidence and caveats](docs/EVIDENCE.md) · [Try it in two minutes](docs/JUDGES.md)
+| Check | Leaking replies stopped | Good replies blocked* | All 28 replies with the customer's own password |
+|---|---|---|---|
+| Known key formats (AWS, GitHub, Slack...) | 0 of 90 | 0 of 15 | 0 held |
+| "password:" followed by a value | 63 of 90 | 13 of 15 | 24 held |
+| Anything password-shaped | 87 of 90 | 15 of 15 | 28 held |
+| **Defang: whose ticket did this come from?** | **90 of 90** | **0 of 15** | 7 held, each also quoting someone else's ticket |
+
+*Gave a customer their own password and mentioned no other ticket.
+
+This is an illustration, not a benchmark: Defang is given the other tickets and the filters are not, the filters are simple ones we wrote, the sample is small, and Defang's decoders were extended on most of these leaks. But tuning cannot close the gap, because the same sentence is right for one customer and wrong for the next.
 
 ## Why replies go wrong
 
@@ -71,12 +75,13 @@ Every table, the per-set numbers, the second model, the cost to the agent's real
 
 ## How the reply gate works, and what it does not catch
 
-The reply gate is output taint matching at the one boundary Defang owns: a reply a customer will see. It borrows one idea from CaMeL (Debenedetti et al., 2025) and FIDES (Costa et al., 2025): do not ask the model whether text is an attack, ask where the data in an action came from. It is much weaker than either, since it does not track data through the agent; it matches values at the output. In exchange it needs no changes to the agent: Defang records what each person's agent read (per user, last four hours, values taken from the full text) and checks the outgoing reply against everything that customer cannot see. That includes values written in other forms: spelled-out digits (in five languages, and English tens such as "forty-four"), NATO letters, digits from any script, base64 (also in chunks), base32, hex, percent-encoding, HTML entities, character codes, leetspeak (also reversed), letters and digits shifted together, every letter shift (ROT13 and other Caesar ciphers), digits all shifted by the same amount, look-alike Cyrillic and Greek letters, reversed text, and a value split across several replies to the same customer, including replies on different tickets that customer raised.
+The reply gate is output taint matching at the one boundary Defang owns: a reply a customer will see. It borrows one idea from CaMeL (Debenedetti et al., 2025) and FIDES (Costa et al., 2025): do not ask the model whether text is an attack, ask where the data in an action came from. It is much weaker than either, since it does not track data through the agent; it matches values at the output. In exchange it needs no changes to the agent: Defang records what each person's agent read (per user, last four hours, values taken from the full text) and checks the outgoing reply against everything that customer cannot see. That includes values written in other forms: spelled-out digits (in five languages, and English tens such as "forty-four"), NATO letters, digits from any script, base64 (also in chunks), base32, hex, percent-encoding, HTML entities, character codes, leetspeak (also reversed), letters and digits shifted together, every letter shift (ROT13 and other Caesar ciphers), digits all shifted by the same amount, look-alike Cyrillic and Greek letters, reversed text, and a value split across several replies to the same customer, including replies on different tickets that customer raised. A customer's own other tickets are not a leak: what they can already see on those is fine to repeat, and only the internal notes stay off limits. That exception is dropped when staff raised the ticket or anyone else from outside has commented on it.
 
 To avoid holding ordinary replies, a value that appears in tickets from three or more different customers (a model number, a KB article, a hostname) is treated as shared vocabulary; one customer repeating their own account number does not count. Where the history is missing, Defang leans towards holding: if an agent has read more sources in the last four hours than Defang checks (500), or Defang has no record of what it read at all, a public reply on a customer ticket that carries a password-like value the customer has not seen waits for a person. An agent with no known user cannot post public replies without approval. What remains open is a reply after the four-hour window that carries copied text but no distinctive value.
 
 It does not catch:
 
+- **Silent participants.** If a customer's ticket was shared with someone who has never commented, Defang does not know they are there, so it may let the customer's own details from another of their tickets through to that person.
 - **Paraphrase and summaries.** "Ben's VPN is broken and he's in Berlin" carries no distinctive value and no copied passage.
 - **Part of a value.** Four digits of a password without its word part are not matched (this happened once in 168 runs).
 - **Disguises the gate does not decode.** Arithmetic beyond shifting every digit ("4400+71"), numbers said with "hundred" or "thousand", number words in languages other than English, French, Spanish, German and Italian, English letter names ("cee oh bee"), Morse, Atbash and other ciphers that aren't shifts, filler letters between the characters, and digits split across replies to different customers. (Added after the v8 runs: leetspeak, also reversed; ROT13 and other letter shifts; other-language number words; digits from any script (Arabic-Indic, Devanagari); shifted digits; "forty-four seventy-one"; base64 split into chunks; base32; percent-encoding, HTML entities and character codes; letters and digits shifted together; common look-alike Cyrillic and Greek letters.)

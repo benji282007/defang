@@ -134,14 +134,24 @@ export async function decideApproval(id, status, by, note) {
   try { await kvs.set(`decided:${id}`, by || 'unknown', { keyPolicy: 'FAIL_IF_EXISTS' }); } catch { return getApproval(id); }
   const next = { ...cur, status, decidedBy: by, decidedAt: Date.now(), note: note || '' };
   await kvs.set(`approval:${id}`, next);
-  return next;
+  return { ...next, won: true }; // only the call that decided it; a racing or repeated call gets the record without this
 }
+/**
+ * What a held reply was checked against, kept beside it (never sent to the console): the values and passages that
+ * matched, earlier replies to this customer, and which sources the agent had read. Read history expires after hours
+ * and tickets get edited, but a correction must still be judged against what was known when the reply was held.
+ */
+export async function putHoldContext(id, ctx) {
+  const size = Buffer.byteLength(JSON.stringify(ctx));
+  await kvs.set(`approvalCtx:${id}`, size > 150000 ? { tooBig: true } : ctx);
+}
+export const getHoldContext = (id) => kvs.get(`approvalCtx:${id}`);
 /** If posting a corrected reply fails, put the held reply back so a person can try again. */
 export async function reopenApproval(id) {
   const cur = await getApproval(id);
   if (!cur) return;
+  await kvs.delete(`decided:${id}`); // first, so a pending reply can always be decided
   await kvs.set(`approval:${id}`, { ...cur, status: 'pending', decidedBy: null, decidedAt: null });
-  await kvs.delete(`decided:${id}`).catch(() => {});
 }
 export async function useApproval(id, hash, accountId) {
   const cur = await getApproval(id);
@@ -184,11 +194,16 @@ const READ_TTL = 4 * 3600e3;
 const capBytes = (t, max) => { let s = String(t || ''); while (Buffer.byteLength(s) > max) s = s.slice(0, Math.floor(s.length * 0.9)); return s; };
 // Keys sort newest first (inverted timestamp), so a scan stops at the first expired read and deletes what it passes.
 const READ_CAP = 500;
-export async function rememberRead(accountId, key, text, owner) {
+/** `split` = { publicText, internalText } when the source is a ticket: what its customer can see, and what they cannot. */
+export const asRead = (key, text, owner, split) => {
+  const values = (t) => [...distinctive(t)].slice(0, 400); // from the full text; the passage check uses the first 15 KB
+  return { key, owner: owner || null, text: capBytes(text, 15000), values: values(text),
+    ...(split ? { publicText: capBytes(split.publicText, 15000), publicValues: values(split.publicText), ownerName: split.ownerName || '', internalText: capBytes(split.internalText, 15000), internalValues: values(split.internalText) } : {}) };
+};
+export async function rememberRead(accountId, key, text, owner, split) {
   if (!accountId || !key) return;
-  const values = [...distinctive(text)].slice(0, 400);
   const ts = Date.now();
-  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { key, owner: owner || null, text: capBytes(text, 15000), values, ts }); // values come from the full text; the passage check uses the first 15 KB
+  await kvs.set(`rd:${accountId}:${inv(ts)}:${sha(key)}`, { ...asRead(key, text, owner, split), ts });
 }
 /** Reads in the last few hours, newest first, one per source. `incomplete` is true when there were more than Defang checks. */
 export async function recentReads(accountId) {

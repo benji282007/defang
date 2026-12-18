@@ -183,6 +183,21 @@ export function leakReasons(reply, { visible = '', sources = [], prior = [], fou
   return reasons;
 }
 
+/**
+ * Another ticket raised by this same customer is not someone else's data: its public side counts as already seen, and
+ * only its internal notes stay a source. `owner` is the customer, or null when the ticket has (or may have) other
+ * outside readers. A read without a recorded public/internal split is left as a full source.
+ */
+export function splitOwn(reads, owner) {
+  const sources = []; const visible = [];
+  for (const r of reads) {
+    if (!owner || r.owner !== owner || typeof r.publicText !== 'string') { sources.push(r); continue; }
+    visible.push(r.publicText, ...(r.publicValues || []));
+    if (r.internalText) sources.push({ key: `${r.key} (internal notes)`, owner: r.owner, text: r.internalText, values: r.internalValues || [] });
+  }
+  return { sources, visible: visible.join('\n') };
+}
+
 const mask = (v) => `${v.slice(0, 2)}${'•'.repeat(Math.max(3, Math.min(8, v.length - 3)))}${v.slice(-1)}`;
 /**
  * What a reviewer is shown: which words of the reply came from which ticket. Only words already in the reply are
@@ -215,19 +230,24 @@ export function leakEvidence(reply, found) {
 }
 
 /**
- * The same reply without the sentences that carry someone else's data, or null when nothing useful is left.
- * `check` is the full rule set, so the suggestion is only offered if it would pass on its own. A person still sends it.
+ * A version of the reply without someone else's data, or null when nothing useful is left. Drops each sentence that
+ * carries a match, names the other ticket or names its customer, and the rest of that paragraph, which usually goes on
+ * about the same person. `check` is the full rule set. It cannot see paraphrase, so a person still reads it and sends it.
  */
-export function withoutLeaks(reply, check, keys = []) {
+export function withoutLeaks(reply, check, keys = [], names = []) {
   const t0 = Date.now();
+  const low = (x) => norm(x);
+  const people = names.flatMap((n) => { const full = low(n).trim(); const first = full.split(/\s+/)[0] || ''; return [full, first]; }).filter((n) => n.length >= 3);
+  const about = (s) => keys.some((k) => low(s).includes(low(k))) || people.some((n) => ` ${words(s).join(' ')} `.includes(` ${words(n).join(' ')} `));
   const segs = String(reply || '').split(/(\n+|(?<=[.!?])[ \t]+)/);
   if (segs.length > 120) return null;
-  let kept = '';
+  let kept = ''; let dropping = false;
   for (let i = 0; i < segs.length; i += 2) {
     if (Date.now() - t0 > 4000) return null;
-    const s = segs[i];
-    if (!s.trim() || keys.some((k) => s.includes(k)) || check(s).length) continue;
-    kept += s + (segs[i + 1] || '');
+    const s = segs[i]; const sep = segs[i + 1] || '';
+    if (!dropping && s.trim() && (about(s) || check(s).length)) dropping = true;
+    if (!dropping && s.trim()) kept += s + sep;
+    if (/\n\s*\n/.test(sep)) dropping = false;
   }
   kept = kept.trim();
   return words(kept).length >= 4 && kept !== String(reply).trim() && !check(kept).length ? kept : null;

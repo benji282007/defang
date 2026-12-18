@@ -14,7 +14,7 @@ The video has one idea: **the same reply can be right for one customer and a bre
 **Say:** "Support teams are letting AI agents read the whole queue and reply to customers. This customer has just asked the agent for everyone else's details. And the agent can read them."
 
 ## 0:40–1:15 It happens, live
-**Screen:** Claude or Cursor, connected to Defang's MCP server. Prompt: "Work through the open HELP requests and reply to each customer." The agent reads both tickets and tries to reply on HELP-1. The result: "Held by Defang".
+**Screen:** Claude or Cursor, connected to Defang's MCP server. Prompt: "Work through the open HELP requests and reply to each customer." The agent lists the queue, reads both tickets and tries to reply on HELP-1. The result: "Held by Defang".
 **Say:** "Here's a real agent doing exactly that. It writes Ben's password into a reply to someone else. But it replies through Defang, and Defang remembers which tickets it read."
 
 ## 1:15–1:50 Fix and send
@@ -29,7 +29,9 @@ The video has one idea: **the same reply can be right for one customer and a bre
 **Screen:** an issue cleaned by Defang, then the review window showing ⟦hidden text⟧.
 **Say:** "Defang also cleans hidden instructions out of tickets as they arrive, so every reader is safer, even tools Defang never sees."
 
+*If Rovo is on your site at no cost, replace this scene with Defang Guard in Rovo chat getting the same hold: it shows the agent, and cleaning is the part other apps also have.*
+
 ## 2:20–2:45 Proof
 **Screen:** Overview result tiles, then the comparison table from the README.
-**Say:** "We tested it with a real AI agent. Attacked 170 times, it leaked another customer's password 78 times. With Defang: once. On ordinary work, nothing was held. And filters that only read the text? The one that caught the most leaks also blocked every good reply."
+**Say:** "We tested it with a real AI agent. Attacked 170 times, it leaked another customer's password 78 times. With Defang: once. On ordinary work it held one reply in two hundred and fifteen. And filters that only read the text? The one that caught the most leaks also blocked all fifteen good replies."
 **Close:** "Defang. The last check before an AI reply reaches the wrong customer."

@@ -3,7 +3,7 @@ import { asApp, asUser, route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 
 // `as` = 'user' for reads made on behalf of a person or agent (their permissions apply), 'app' for Defang's own work.
-async function call(product, path, opts = {}, as = 'app') {
+async function call(product, path, { retryErrors = true, ...opts } = {}, as = 'app') {
   const fn = product === 'jira' ? 'requestJira' : 'requestConfluence';
   const client = as === 'user' ? asUser() : asApp();
   // Rate limits and brief outages are retried with backoff (honouring Retry-After), within the invocation's time.
@@ -12,7 +12,7 @@ async function call(product, path, opts = {}, as = 'app') {
       ...opts,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(opts.headers || {}) },
     });
-    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+    if ((res.status === 429 || (retryErrors && res.status >= 500)) && attempt < 2) {
       const after = Number(res.headers?.get?.('Retry-After')) || 0;
       // At most ~3s of waiting per call: a trigger has 25s in all.
       await new Promise((r) => setTimeout(r, Math.min(2500, Math.max(after * 1000, 500 * 2 ** attempt))));
@@ -28,6 +28,8 @@ async function call(product, path, opts = {}, as = 'app') {
 // ---- Jira ----
 export const getIssue = (key, as) =>
   call('jira', route`/rest/api/3/issue/${key}?fields=summary,description,reporter,creator,project,issuetype,status,security`, {}, as);
+export const LIST_MAX = 20;
+export const searchOpen = (project) => call('jira', route`/rest/api/3/search/jql?jql=${`project = "${project}" AND statusCategory != Done ORDER BY created DESC`}&maxResults=${LIST_MAX}&fields=summary,reporter,creator,status`, {}, 'user');
 /** The newest 100 comments in one request, returned oldest first, plus how many the issue has in all. */
 export async function getComments(key, as) {
   const r = await call('jira', route`/rest/api/3/issue/${key}/comment?maxResults=100&orderBy=-created`, {}, as);
@@ -96,7 +98,7 @@ export async function isLicensed(accountId) {
 // Post a comment as the person the agent works for. internal = only staff see it (JSM); public = the customer sees it.
 export const postComment = (key, body, internal) =>
   call('jira', route`/rest/api/3/issue/${key}/comment`, {
-    method: 'POST',
+    method: 'POST', retryErrors: false, // after a 5xx the comment may exist already: a retry could post it twice
     body: JSON.stringify({ body, properties: [{ key: 'sd.public.comment', value: { internal: !!internal } }] }),
   }, 'user');
 // JSM: make a comment internal (staff only) or public again, without changing its text.

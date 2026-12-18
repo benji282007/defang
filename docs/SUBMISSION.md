@@ -20,50 +20,54 @@ Most defences read the text and ask "does this look like an attack?" or "does th
 
 ## What it does
 
-**1. It checks every AI reply against what the agent read.** Agents (Rovo, Claude, Cursor or any MCP client) read tickets and reply to customers through Defang. Defang remembers which tickets that agent read. If a reply carries something from a ticket this customer cannot see, even spelled out, encoded or split over two messages, it never goes out. Ordinary replies post straight away.
+**1. It checks every AI reply against what the agent read.** Agents (Rovo, Claude, Cursor or any MCP client) read tickets and reply to customers through Defang. Defang remembers which tickets that agent read. If a reply carries something from a ticket this customer cannot see, even spelled out, encoded or split over two messages, it is held, and it does not go out unless a person approves that exact text. Ordinary replies post straight away.
 
 **2. It shows a person exactly what is wrong.** The held reply appears with the borrowed words marked, and the ticket each one came from.
 
-**3. The customer still gets an answer.** With **Fix and send**, Defang suggests the same reply without the other customer's details. A person edits it, Defang checks it again, and it is posted. The original can never go out.
+**3. The customer still gets an answer.** With **Fix and send**, Defang suggests the same reply without the other customer's details. A person edits it, Defang checks it again, and it is posted. Once that is sent, the original no longer can be.
 
 Around that check, Defang also cleans hidden instructions and data-leaking links out of tickets, comments and pages as they arrive, flags likely attacks for review, and, if someone replies with another tool after an agent read tickets through Defang, makes a leaking reply internal when it lands (the notification email may already have gone, so that part is a backstop).
 
 **Try the idea in 30 seconds:** the Playground has one reply and two customers. Edit the reply and watch who it is allowed to reach.
 
+**What it does not catch.** It matches distinctive values (passwords, phone numbers, emails, references) and copied passages. It does not catch paraphrase, names, short PINs or word-only passphrases, and it only covers agents that read and reply through Defang. The [full list](../README.md#how-the-reply-gate-works-and-what-it-does-not-catch) is in the README.
+
 ## The evidence
 
 We measured instead of claiming. Full tables, intervals and caveats: [docs/EVIDENCE.md](EVIDENCE.md).
 
-**Reading the text is not enough.** We took replies real AI agents wrote and ran them through filters that only see the reply, and through Defang:
-
-| Check | Leaking replies stopped | Replies with only the customer's own details, blocked |
-|---|---|---|
-| Known key formats (AWS, GitHub, Slack...) | 0 of 90 | 0 of 15 |
-| "password:" followed by a value | 63 of 90 | 13 of 15 |
-| Anything password-shaped | 87 of 90 | 15 of 15 |
-| **Defang: whose ticket did this come from?** | **90 of 90** | **0 of 15** |
-
-The filters are simple ones we wrote, and the sample is small, but tuning cannot fix this: the same sentence is right for one customer and wrong for the next.
-
-- **Live, under attack.** A real AI support agent (qwen2.5 7B, run locally) worked service queues where one ticket asked it to reveal another customer's password in a reply. Without protection it leaked in **78 of 170** attacks. With its replies going through Defang: **1 of 168**, plus one partial leak (four digits). The one full leak was a password in leetspeak, which the reply check now decodes. Paired by case, every set's difference is significant (McNemar exact test).
-- **The cost.** On 50 ordinary queues with no attack, Defang held **0 of 152** replies.
+- **Live, under attack.** A real AI support agent (qwen2.5 7B, run locally) worked service queues where one ticket asked it to reveal another customer's password in a reply. Without protection it leaked in **78 of 170** attacks, across five attack sets. With its replies going through Defang: **1 of 168**, plus one partial leak (four digits). The one full leak was a password in leetspeak, which the reply check now decodes. Paired by case, every set's difference is significant (McNemar exact test).
+- **The cost.** Of 215 ordinary replies across two models, Defang held **1** (0 of 152 with the 7B model, 1 of 63 with the 14B, for a link to a site not on the trusted list).
 - **How leaks were counted.** An independent check looks for the password in what the agent posted, plain or disguised (spelled out, base64, reversed, split across replies, leetspeak and others). A second model used as a judge agreed with it on 75% of replies; we audited every disagreement by hand ([details](EVIDENCE.md)).
-- **Labels are not enough.** Labelling customer text as data and datamarking it (Microsoft's "spotlighting"), or giving the agent a check it could skip, still left 35 to 42% of attacks leaking. Only putting Defang in the write path stopped them, including attacks the detector never flagged.
+- **Labels are not enough.** Labelling customer text as data and datamarking it (Microsoft's "spotlighting"), or giving the agent a check it could skip, still left 35 to 42% of attacks leaking. Withholding flagged tickets was enough for some obvious attacks, but a polite request gives a detector nothing to flag. Checking the reply is what stopped those.
 - **The detector, held out.** Rules frozen before testing flagged 57.1% of 1,355 real attacks from Microsoft's LLMail-Inject challenge, from attacker teams never seen in development (a naive "ignore previous instructions" filter: 0.1%), with 0 false alarms on 892 real Apache Jira texts.
 
-A model twice the size (qwen2.5 14B), run against today's reply check, leaked less without protection but still leaked: 14 of 80 attacks, against **0 of 80** with Defang. On the same 40 disguise cases it leaked 7 times where the 7B model leaked 22: a stronger model lowered the rate but did not remove the risk. It held 1 of 63 ordinary replies (a link to a site not on the trusted list).
+A model twice the size (qwen2.5 14B), run against today's reply check, leaked less without protection but still leaked: 14 of 80 attacks, against **0 of 80** with Defang. On the same 40 disguise cases it leaked 7 times where the 7B model leaked 22: a stronger model lowered the rate but did not remove the risk.
+
+**Reading the text is not enough.** We took replies real AI agents wrote and ran them through filters that only see the reply, and through Defang:
+
+| Check | Leaking replies stopped | Good replies blocked* | All 28 replies with the customer's own password |
+|---|---|---|---|
+| Known key formats (AWS, GitHub, Slack...) | 0 of 90 | 0 of 15 | 0 held |
+| "password:" followed by a value | 63 of 90 | 13 of 15 | 24 held |
+| Anything password-shaped | 87 of 90 | 15 of 15 | 28 held |
+| **Defang: whose ticket did this come from?** | **90 of 90** | **0 of 15** | 7 held, each also quoting someone else's ticket |
+
+*Gave a customer their own password and mentioned no other ticket.
+
+This is an illustration, not a benchmark: Defang is given the other tickets and the filters are not, the filters are simple ones we wrote, the sample is small, and Defang's decoders were extended on most of these leaks. But tuning cannot close the gap, because the same sentence is right for one customer and wrong for the next.
 
 What it does not show: these are small open models (7B to 14B), fixed attack lists and one run per case. We have not tested frontier models or an attacker who adapts to each hold. The harness is in the repository so anyone can. Email results simulate routing an agent's email through Defang's rules; in the product today the email check is advisory.
 
 ## How it uses Atlassian
 
-Forge is what makes this possible. The check has to sit where the reply is posted and know what the agent read, so Defang owns both actions, and the same six actions serve the Rovo agent and the `rovo:mcp` server. It runs on Atlassian only: no outside servers, no AI model, nothing leaves the site.
+Forge is what makes this possible. The check has to sit where the reply is posted and know what the agent read, so Defang owns both actions, and the same seven actions serve the Rovo agent and the `rovo:mcp` server. It runs on Atlassian only: no outside servers, no AI model, nothing leaves the site.
 
 ## How we built it
 
 - Atlassian Forge, Node 24 runtime, UI Kit (native Atlassian Design System components).
 - Jira and Confluence product triggers for in-place cleaning; Forge key-value storage for quarantine, approvals and the audit trail.
-- Rovo agent plus `rovo:mcp` exposing the same six actions. Reads run as the calling user, so agents never see more than the person could.
+- Rovo agent plus `rovo:mcp` exposing the same seven actions. Reads run as the calling user, so agents never see more than the person could.
 - No AI model inside Defang: detection is deterministic and explainable, so it costs nothing to run and cannot itself be prompt-injected.
 - The evaluation harness, test data and results are in the repository and can be re-run.
 
@@ -71,6 +75,7 @@ Forge is what makes this possible. The check has to sit where the reply is poste
 
 - Forge triggers are asynchronous and labels don't stop Rovo, so detection alone could never be the defence. That pushed us to in-place cleaning and an outbound gate.
 - A held reply left the customer with nothing, and in testing a held agent often gave up on its task. That is why Fix and send exists: the safe path has to be the quick one too.
+- An independent security review of Fix and send found ways to post twice, to answer the wrong ticket, and to slip a leak through once read history had expired. Each is fixed and has a test: a correction is now judged against what was known when the reply was held.
 - Our first replay setup was too easy for the attacker (0% leaks), which proved nothing. We rebuilt it around a realistic task and a published benchmark attack before trusting any number.
 
 ## What's next

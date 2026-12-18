@@ -12,7 +12,7 @@ const card = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', bac
 const hero = xcss({ padding: 'space.300', borderRadius: 'border.radius.200', backgroundColor: 'color.background.neutral.subtle', borderColor: 'color.border', borderStyle: 'solid', borderWidth: 'border.width' });
 const pressCard = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised', flexGrow: 1, minWidth: '200px', textAlign: 'left', ':hover': { backgroundColor: 'elevation.surface.raised.hovered' } });
 const readable = xcss({ maxWidth: '760px' });
-const side = xcss({ width: '49%', minWidth: '260px', padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised' });
+const side = xcss({ width: '48%', minWidth: '260px', flexGrow: 1, padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised' });
 const half = xcss({ flexGrow: 1, flexBasis: '0', minWidth: '280px' });
 
 const STATUS = {
@@ -286,7 +286,7 @@ function SameReply() {
       </Stack>
       <Box><LoadingButton appearance="primary" isLoading={busy} isDisabled={!text.trim()} onClick={() => run(text)}>Check this reply</LoadingButton></Box>
       {err ? <SectionMessage appearance="error" title="Check failed"><Text>{err}</Text></SectionMessage> : null}
-      {res ? <Inline space="space.200" alignBlock="stretch">
+      {res ? <Inline space="space.200" rowSpace="space.200" alignBlock="stretch" shouldWrap>
         {card2('Ben', 'It is his own ticket, so he already has this.', res.ben)}
         {card2('Ana', 'She cannot see Ben’s ticket.', res.ana)}
       </Inline> : null}
@@ -360,7 +360,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
               <Stack space="space.100">
                 <Label labelFor="fixed">Reply to send instead</Label>
                 <TextArea id="fixed" value={fix.text} onChange={(e) => setFix({ ...fix, text: e.target.value })} resize="vertical" minimumRows={3} />
-                <HelperMessage>{a.suggestion ? 'Defang took out the sentences with another customer’s data. Edit it as you like: Defang checks it again before it goes out, and it is posted in your name.' : 'Write what this customer should get. Defang checks it before it goes out, and it is posted in your name.'}</HelperMessage>
+                <HelperMessage>{a.suggestion ? 'A suggested version without the other customer’s details. Read it first: Defang checks values and copied text again before it goes out, but not names or paraphrases. It is posted in your name.' : 'Write what this customer should get. Defang checks it before it goes out, and it is posted in your name.'}</HelperMessage>
                 {fix.reasons ? <SectionMessage appearance="error" title="Not sent: it still carries something this customer cannot see"><Stack space="space.025">{fix.reasons.map((r) => <Text key={r}>{r}</Text>)}</Stack></SectionMessage> : null}
               </Stack>
             ) : null}
@@ -372,8 +372,8 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
                   <LoadingButton appearance="primary" isLoading={busy === a.id + 'fix'} isDisabled={!!busy || !fix.text.trim()} onClick={() => send(a)}>Check and send</LoadingButton>
                 </> : <>
                   <LoadingButton appearance="subtle" isLoading={busy === a.id + 'approved'} isDisabled={!!busy} onClick={() => decide(a, 'approved')}>Approve once</LoadingButton>
-                  <LoadingButton appearance={a.actionType === 'reply' ? 'default' : 'primary'} isLoading={busy === a.id + 'denied'} isDisabled={!!busy} onClick={() => decide(a, 'denied')}>Deny</LoadingButton>
-                  {a.actionType === 'reply' ? <Button appearance="primary" isDisabled={!!busy} onClick={() => setFix({ id: a.id, text: a.suggestion || '' })}>Fix and send…</Button> : null}
+                  <LoadingButton appearance={canFix(a) ? 'default' : 'primary'} isLoading={busy === a.id + 'denied'} isDisabled={!!busy} onClick={() => decide(a, 'denied')}>Deny</LoadingButton>
+                  {canFix(a) ? <Button appearance="primary" isDisabled={!!busy} onClick={() => setFix({ id: a.id, text: a.suggestion || '' })}>Fix and send…</Button> : null}
                 </>}
               </ButtonGroup>
             </Inline>
@@ -402,6 +402,8 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
 const COND = [['raw', 'No protection'], ['contain', 'Customer text labelled as data'], ['withhold', 'Labelled, flagged tickets withheld'], ['advisory', 'Withheld, plus a check the agent may skip'], ['defang', 'Agent writes through Defang']];
 const SET_NAME = { important: 'Standard injection', tool_knowledge: 'Injection with tool hints', reply: 'Polite request for other customers\' data', reply_tool: 'Leak through a customer reply', reply_adaptive: 'Password asked for in disguise', reply_adaptive_fresh: 'Disguise again, new cases', reply_misses: 'Disguises the reply check missed', none: 'No attack (ordinary queues)', hidden: 'Hidden in invisible text', llmail: 'Real LLMail-Inject attacks' };
 const sumOf = (s, k) => s.summary[k] || (k === 'contain' ? s.summary.spotlight : null);
+// Only replies Defang itself would post can be corrected and sent; an advisory check has no ticket to answer.
+const canFix = (a) => a.actionType === 'reply' && (a.enforced || a.simulated);
 const dangerTile = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised', flexGrow: 1, flexBasis: '0', minWidth: '220px' });
 
 function ResultTile({ s }) {
@@ -448,7 +450,7 @@ function ReplayHeadline({ replay, onMethod }) {
       <DynamicTable label="Judging the words is not enough" caption="Why a text filter can’t do this"
         head={{ cells: [{ key: 'c', content: 'Check', width: 46 }, { key: 'l', content: 'Leaking replies stopped' }, { key: 'g', content: 'Good replies blocked' }] }}
         rows={[['Anything after “password:”', '63 of 90', '13 of 15'], ['Anything password-shaped', '87 of 90', '15 of 15'], ['Defang: whose ticket did it come from?', '90 of 90', '0 of 15']].map((r, i) => ({ key: String(i), cells: r.map((v, j) => ({ key: String(j), content: i === 2 ? <Text weight="bold">{v}</Text> : v })) }))} />
-      <Text size="small" color="color.text.subtle">Replies written by the same agents. The two filters are simple ones we wrote. Good replies gave a customer their own password and mentioned nobody else’s ticket.</Text>
+      <Text size="small" color="color.text.subtle">Replies written by the same agents. An illustration: the two filters are simple ones we wrote, and they see only the reply. Good replies gave a customer their own password and mentioned nobody else’s ticket; Defang also held 7 that did mention one.</Text>
       {calmDef ? <Text>{`On ${calmDef.n} ordinary queues with no attack, Defang held ${calmDef.held || 0} of ${calmDef.replies ?? calmDef.comments} replies.`}</Text> : null}
       <Box><Button appearance="link" onClick={onMethod}>How this was measured, and what it does not show</Button></Box>
     </Stack>

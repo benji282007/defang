@@ -5,7 +5,7 @@ import { detect } from './core/detect.js';
 import * as A from './atlassian.js';
 import { getSettings, saveSettings, putItem, itemForRef, getItem, updateItem, isReleased, markReleased, unmarkReleased, sha, audit, putBlob, getBlob, recentReads, postedViaDefang, recentReplies } from './store.js';
 import { adfToText } from './core/clean.js';
-import { leakReasons } from './core/provenance.js';
+import { leakReasons, splitOwn } from './core/provenance.js';
 
 /** Your team = licensed Jira users. Customers, guests, apps and unlicensed accounts are outside. */
 export async function trustOf(user, settings) {
@@ -173,15 +173,17 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
   if (cm.author.accountType !== 'app' && (await trustOf(cm.author, settings)) !== 'internal') return { backstop: 'not staff' };
   const text = adfToText(cm.body);
   if (await postedViaDefang(issueKey, text)) return { backstop: 'posted by Defang' };
-  const reads = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey);
-  if (!reads.length) return { backstop: 'no recent reads' };
+  const history = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey);
+  if (!history.length) return { backstop: 'no recent reads' };
   const issue = await A.getIssue(issueKey);
   if (issue.fields.project?.projectTypeKey && issue.fields.project.projectTypeKey !== 'service_desk') return { backstop: 'not a service project' };
   const reporter = issue.fields.reporter || issue.fields.creator;
   if ((await trustOf(reporter, settings)) !== 'external') return { backstop: 'no customer on this issue' };
   const others = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id);
   const comments = others.filter((c) => !event_isPrivate(c));
-  const visible = [issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
+  const own = splitOwn(history, await soleCustomer(reporter, comments, settings));
+  const reads = own.sources;
+  const visible = [own.visible, issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
   // This ticket's internal notes are hidden from its customer too.
   const internal = others.filter(event_isPrivate).map((c) => adfToText(c.body)).join('\n');
   const sources = internal.trim() ? [...reads, { key: `${issueKey} (internal notes)`, text: internal }] : reads;
@@ -197,6 +199,17 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
   await putBlob(item.id, 'original', JSON.stringify(cm.body), { once: true });
   await audit({ action: 'reply_contained', itemId: item.id, ref: item.ref, by: 'Defang', detail: `${issueKey}: ${reasons.join('; ')}`.slice(0, 500) });
   return { backstop: 'contained', itemId: item.id };
+}
+/**
+ * The account of the one customer who reads this ticket, or null. Null for tickets staff raised (one staff account can
+ * stand for many customers) and for tickets where anyone else from outside, or anyone unknown, has commented publicly.
+ */
+export async function soleCustomer(reporter, publicComments, settings) {
+  if (!reporter?.accountId || reporter.accountType === 'app' || settings?.treatStaffAsUntrusted || (await trustOf(reporter, settings)) !== 'external') return null;
+  const people = new Map(publicComments.map((c) => [c.author?.accountId || '', c.author]));
+  people.delete(reporter.accountId);
+  for (const [id, u] of people) if (!id || (u.accountType !== 'app' && (await trustOf(u, settings)) !== 'internal')) return null;
+  return reporter.accountId;
 }
 const event_isPrivate = (cm) => !!cm.visibility || cm.jsdPublic === false;
 

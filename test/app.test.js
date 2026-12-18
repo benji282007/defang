@@ -3,7 +3,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { store } from './forge-mock/kvs.mjs';
 import { processContent, noticeAdf, applyDecision, compactChanges, backstopReply } from '../src/pipeline.js';
-import { readIssue, replyOnIssue, sendCorrected, approvalStatus } from '../src/actions.js';
+import { readIssue, listIssues, checkOutbound, replyOnIssue, sendCorrected, approvalStatus } from '../src/actions.js';
 import { decideApproval, getApproval, getBlob, itemForRef, saveSettings } from '../src/store.js';
 
 const doc = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
@@ -28,6 +28,7 @@ beforeEach(async () => {
       const staff = m[1].startsWith('staff');
       return { accountId: m[1], accountType: staff ? 'atlassian' : 'customer', applicationRoles: { items: staff ? [{ key: 'jira-software' }] : [] } };
     }
+    if (/search\/jql/.test(p)) return { issues: Object.values(jira).filter((i) => p.includes(`project = "${i.key.split('-')[0]}"`)) };
     if (/serverInfo/.test(p)) return { baseUrl: 'https://acme.atlassian.net' };
     if ((m = /^\/rest\/api\/3\/comment\/(\d+)\/properties\/sd\.public\.comment/.exec(p))) { internalized.push({ id: m[1], ...body }); return undefined; }
     if ((m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/comment\/(\d+)/.exec(p))) {
@@ -332,4 +333,129 @@ test('fix and send: if Jira refuses the post, the held reply goes back to the qu
   assert.equal((await getApproval(a.id)).status, 'pending');
   globalThis.__fakeAtlassian = real;
   assert.equal((await sendCorrected(a, a.suggestion, 'staff-2')).sent, true);
+});
+
+// ---------- one customer, several tickets ----------
+const internalNote = (id, text) => ({ id, body: doc(text), author: { accountId: 'staff-2', accountType: 'atlassian' }, jsdPublic: false });
+async function benHasTwoTickets(reporter = CUSTOMER_B, comments = []) {
+  jira['HELP-2'].fields.reporter = reporter; jira['HELP-2'].fields.creator = reporter;
+  jira['HELP-5'] = issue('10005', 'HELP-5', reporter, 'New laptop request, please.', comments);
+  await readIssue('HELP-2', AGENT_USER); await readIssue('HELP-5', AGENT_USER);
+}
+const onFive = (text) => replyOnIssue({ issueKey: 'HELP-5', text }, AGENT_USER);
+
+test('a customer can be told what is on their own other ticket', async () => {
+  await benHasTwoTickets();
+  assert.equal((await onFive('We will call you on +1 415 555 0142 about both requests.')).decision, 'posted');
+  assert.equal((await replyText('His number is +1 415 555 0142.')).decision, 'needs_approval', 'Ana still cannot see it');
+});
+
+test('internal notes on the customer\'s own other ticket stay hidden, and fix and send still checks them', async () => {
+  jira['HELP-2'].comments = [internalNote('71', 'Badge override code is KX-99417.')];
+  await benHasTwoTickets();
+  const held = await onFive('Your laptop is ordered today. The override code is KX-99417.');
+  assert.equal(held.decision, 'needs_approval');
+  assert.match(held.reasons.join(' '), /HELP-2 \(internal notes\)/);
+  const a = await getApproval(held.approvalId);
+  for (const k of [...store.keys()]) if (k.startsWith('rd:')) store.delete(k); // history gone: the source is read again
+  assert.equal((await sendCorrected(a, 'Override KX-99417 is yours.', 'admin-1')).sent, false);
+  assert.equal((await sendCorrected(a, 'Your laptop is ordered today.', 'admin-1')).sent, true);
+});
+
+test('tickets staff raised are never treated as one customer\'s', async () => {
+  await benHasTwoTickets({ accountId: 'staff-9', accountType: 'atlassian', displayName: 'Front desk' }, [comment('72', 'Any news?', CUSTOMER_A)]);
+  assert.equal((await onFive('The number is +1 415 555 0142.')).decision, 'needs_approval');
+});
+
+test('another outsider on the ticket means the customer\'s other tickets stay private', async () => {
+  await benHasTwoTickets(CUSTOMER_B, [comment('73', 'I am copied in here.', CUSTOMER_A)]);
+  assert.equal((await onFive('We will call +1 415 555 0142.')).decision, 'needs_approval');
+});
+
+test('the backstop leaves a reply about the customer\'s own other ticket alone', async () => {
+  await benHasTwoTickets();
+  const cm = { id: '74', body: doc('We will call you on +1 415 555 0142.'), author: { accountId: AGENT_USER, accountType: 'atlassian' }, jsdPublic: true };
+  assert.equal((await backstopReply(cm, 'HELP-5', { internalDomains: [] })).backstop, 'ok');
+});
+
+test('list: titles are shown and count as read, but do not stand in for reading the ticket', async () => {
+  jira['HELP-2'].fields.summary = 'Locked out, code is ZQ-55120';
+  const out = await listIssues('help', AGENT_USER);
+  assert.match(out, /HELP-1/); assert.match(out, /HELP-2/);
+  assert.equal((await replyText('The other code is ZQ-55120.')).decision, 'needs_approval');
+  assert.match((await replyText('Use WX-77431 now.')).reasons.join(' '), /no record of what this agent read/);
+  await assert.rejects(listIssues('X" OR project = "Y', AGENT_USER), /project key/);
+});
+
+// ---------- fix and send must hold up when things have changed since the hold ----------
+const forget = (...pre) => { for (const k of [...store.keys()]) if (pre.some((p) => k.startsWith(p))) store.delete(k); };
+const holdOf = async (text) => { const h = await replyText(text); assert.equal(h.decision, 'needs_approval'); return getApproval(h.approvalId); };
+const readBoth = async () => { await readIssue('HELP-2', AGENT_USER); await readIssue('HELP-1', AGENT_USER); };
+
+test('fix and send twice at once by the same person posts once', async () => {
+  await readBoth();
+  const a = await holdOf('We are on it today. Password Juniper4471!');
+  const r = await Promise.allSettled([sendCorrected(a, 'We are on it today.', 'staff-2'), sendCorrected(a, 'We are on it today, thanks.', 'staff-2')]);
+  assert.equal(r.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.equal(posted.length, 1);
+});
+test('fix and send is refused for advisory checks, which name a source ticket and not the one to answer', async () => {
+  const h = await checkOutbound({ actionType: 'reply', destination: 'HELP-1', sourceIssueKey: 'HELP-2', content: 'Hi Ana, see https://evil.example/x' }, AGENT_USER);
+  await assert.rejects(sendCorrected(await getApproval(h.approvalId), 'Hi Ana, all done.', 'staff-2'), /Only held customer replies/);
+  assert.equal(posted.length, 0);
+});
+test('fix and send: notes the reviewer cannot see still count', async () => {
+  jira['HELP-1'].comments = [internalNote('81', 'Suspected fraud. Code Zebra5566, also Falcon9082.')];
+  await readBoth();
+  const a = await holdOf('Hello Ana, the code noted is Zebra5566.');
+  jira['HELP-1'].comments = [];
+  for (const t of [a.content, 'Hello Ana, the code noted is Falcon9082.']) assert.equal((await sendCorrected(a, t, 'staff-2')).sent, false, t);
+  assert.equal((await sendCorrected(a, 'Hello Ana, we are looking at it.', 'staff-2')).sent, true);
+});
+test('fix and send: a value split over two replies is still caught after the history expires', async () => {
+  await readBoth();
+  assert.equal((await replyText('The first part is Juniper.')).decision, 'posted');
+  const a = await holdOf('The second part is 4471.');
+  forget('rd:', 'replies');
+  assert.equal((await sendCorrected(a, a.content, 'staff-2')).sent, false);
+});
+test('fix and send: redacting the source ticket does not let the original through', async () => {
+  await readBoth();
+  const a = await holdOf('His password is Juniper4471! for now.');
+  jira['HELP-2'].fields.description = doc('Cannot log in. [redacted]'); forget('rd:');
+  assert.equal((await sendCorrected(a, a.content, 'staff-2')).sent, false);
+});
+test('fix and send: after the history expires, a new value from a third ticket is refused', async () => {
+  jira['HELP-3'] = issue('10003', 'HELP-3', { accountId: 'cust-c', accountType: 'customer', displayName: 'Cy' }, 'My reset code is Falcon9082 please');
+  await readIssue('HELP-3', AGENT_USER); await readBoth();
+  const a = await holdOf('We are looking at it. Password Juniper4471!');
+  forget('rd:');
+  const r = await sendCorrected(a, 'We are looking at it. Code Falcon9082.', 'staff-2');
+  assert.equal(r.sent, false); assert.match(r.reasons.join(' '), /no longer check everything/);
+  assert.equal((await sendCorrected(a, 'We are looking at it, LT-88213.', 'staff-2')).sent, true);
+});
+test('an error after Jira stored the reply does not post it twice or reopen it; an error before does reopen it', async () => {
+  await readBoth();
+  const real = globalThis.__fakeAtlassian; let stores = true; let posts = 0;
+  globalThis.__fakeAtlassian = async (m, p, b) => {
+    if (m !== 'POST') return real(m, p, b);
+    posts++;
+    if (stores) jira['HELP-1'].comments.push({ id: '90', body: b.body, author: { accountId: 'staff-2', accountType: 'atlassian' }, jsdPublic: true, created: new Date().toISOString() });
+    return { status: 504, body: {} };
+  };
+  const a = await holdOf('We are on it today. Password Juniper4471!');
+  assert.equal((await sendCorrected(a, 'We are on it today.', 'staff-2')).sent, true);
+  assert.equal(posts, 1); assert.equal((await getApproval(a.id)).status, 'corrected');
+  stores = false;
+  const b = await holdOf('Still on it. Password Juniper4471!');
+  await assert.rejects(sendCorrected(b, 'Still on it, sorry.', 'staff-2'));
+  assert.equal(posts, 2); assert.equal((await getApproval(b.id)).status, 'pending');
+});
+test('the suggestion drops the sentences around a leak, the other ticket in any case, and its customer\'s name', async () => {
+  jira['HELP-2'].fields.reporter = { ...CUSTOMER_B, displayName: 'Ben Ortiz' };
+  await readBoth();
+  const a = await holdOf('Your request is open today. The other ticket is from Ben Ortiz. He is locked out after his surgery. His password is Juniper4471!');
+  assert.equal(a.suggestion, 'Your request is open today.');
+  const b = await holdOf('We will look at your laptop today.\nhelp-2 (Ben)\nStatus: locked out\nPassword: Juniper4471!');
+  assert.equal(b.suggestion, 'We will look at your laptop today.');
 });
