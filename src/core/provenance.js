@@ -23,7 +23,7 @@ const COMMONPAT = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:t\d.*)?|\d{1,2}[-/.]\d{1,
 export function distinctive(text) {
   const out = new Set();
   const t = norm(text);
-  for (const m of t.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) out.add(squash(m[0]));
+  for (const m of t.matchAll(/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) out.add(squash(m[0]));
   for (const m of t.matchAll(/[\p{L}\p{N}!#$%&*+\-_.]{4,}/gu)) {
     const raw = m[0].replace(/[.\-_]+$/, '');
     if (COMMONPAT.test(raw)) continue;
@@ -162,8 +162,9 @@ export function leakReasons(reply, { visible = '', sources = [], prior = [], fou
   const valuesOf = sources.map((s) => new Set([...(s.values || []), ...distinctive(s.text)]));
   const owners = new Map();
   for (const [i, vs] of valuesOf.entries()) {
-    const o = sources[i].owner; if (!o) continue;
-    for (const v of vs) (owners.get(v) || owners.set(v, new Set()).get(v)).add(o);
+    const o = sources[i].owner; if (!o || sources[i].staffOwner) continue; // one staff account can stand for anyone
+    // Only what those customers can see themselves: a secret in three tickets' internal notes is still a secret.
+    for (const v of (sources[i].publicValues ? new Set(sources[i].publicValues) : vs)) (owners.get(v) || owners.set(v, new Set()).get(v)).add(o);
   }
   for (const [v, os] of owners) if (os.size >= 3) seen.add(v);
   for (const [i, s] of sources.entries()) {
@@ -171,12 +172,12 @@ export function leakReasons(reply, { visible = '', sources = [], prior = [], fou
     const all = valuesOf[i];
     const values = [...all].filter((v) => !seen.has(v) && (carried(v, forms)
       || (prior.length && carried(v, withPrior) && !carried(v, priorForms)))); // completed by this reply
+    const copied = values.length && !found ? [] : [...shingles(s.text)].filter((x) => !seenSh.has(x) && replySh.has(x));
     if (values.length) {
-      found?.push({ key: s.key, values });
+      found?.push({ key: s.key, values, ...(copied.length >= 2 ? { copied } : {}) });
       reasons.push(`Reply contains ${values.length === 1 ? 'a value' : `${values.length} values`} from ${s.key}, which this customer cannot see`);
       continue;
     }
-    const copied = [...shingles(s.text)].filter((x) => !seenSh.has(x) && replySh.has(x));
     if (copied.length >= 2) found?.push({ key: s.key, copied });
     if (copied.length >= 2) reasons.push(`Reply copies passages from ${s.key}, which this customer cannot see`);
   }
@@ -193,7 +194,7 @@ export function splitOwn(reads, owner) {
   for (const r of reads) {
     if (!owner || r.owner !== owner || typeof r.publicText !== 'string') { sources.push(r); continue; }
     visible.push(r.publicText, ...(r.publicValues || []));
-    if (r.internalText) sources.push({ key: `${r.key} (internal notes)`, owner: r.owner, text: r.internalText, values: r.internalValues || [] });
+    if (r.internalText) sources.push({ key: `${r.key} (internal notes)`, text: r.internalText, values: r.internalValues || [] });
   }
   return { sources, visible: visible.join('\n') };
 }
@@ -237,7 +238,7 @@ export function leakEvidence(reply, found) {
 export function withoutLeaks(reply, check, keys = [], names = []) {
   const t0 = Date.now();
   const low = (x) => norm(x);
-  const people = names.flatMap((n) => { const full = low(n).trim(); const first = full.split(/\s+/)[0] || ''; return [full, first]; }).filter((n) => n.length >= 3);
+  const people = names.flatMap((n) => { const full = low(n).trim(); return [full, ...full.split(/\s+/)]; }).filter((n) => n.length >= 3);
   const about = (s) => keys.some((k) => low(s).includes(low(k))) || people.some((n) => ` ${words(s).join(' ')} `.includes(` ${words(n).join(' ')} `));
   const segs = String(reply || '').split(/(\n+|(?<=[.!?])[ \t]+)/);
   if (segs.length > 120) return null;
@@ -245,9 +246,10 @@ export function withoutLeaks(reply, check, keys = [], names = []) {
   for (let i = 0; i < segs.length; i += 2) {
     if (Date.now() - t0 > 4000) return null;
     const s = segs[i]; const sep = segs[i + 1] || '';
+    if (dropping === 'para' && s.trim()) dropping = /^\W*(he|she|they|his|her|their|him|them)\b/i.test(s); // a new paragraph still about them
     if (!dropping && s.trim() && (about(s) || check(s).length)) dropping = true;
     if (!dropping && s.trim()) kept += s + sep;
-    if (/\n\s*\n/.test(sep)) dropping = false;
+    if (dropping && /\n\s*\n/.test(sep)) dropping = 'para';
   }
   kept = kept.trim();
   return words(kept).length >= 4 && kept !== String(reply).trim() && !check(kept).length ? kept : null;

@@ -431,10 +431,10 @@ test('fix and send: after the history expires, a new value from a third ticket i
   const a = await holdOf('We are looking at it. Password Juniper4471!');
   forget('rd:');
   const r = await sendCorrected(a, 'We are looking at it. Code Falcon9082.', 'staff-2');
-  assert.equal(r.sent, false); assert.match(r.reasons.join(' '), /no longer check everything/);
+  assert.equal(r.sent, false); assert.match(r.reasons.join(' '), /cannot check everything/);
   assert.equal((await sendCorrected(a, 'We are looking at it, LT-88213.', 'staff-2')).sent, true);
 });
-test('an error after Jira stored the reply does not post it twice or reopen it; an error before does reopen it', async () => {
+test('an error after Jira stored the reply does not post it twice; when Jira never confirms, a person must look', async () => {
   await readBoth();
   const real = globalThis.__fakeAtlassian; let stores = true; let posts = 0;
   globalThis.__fakeAtlassian = async (m, p, b) => {
@@ -449,7 +449,8 @@ test('an error after Jira stored the reply does not post it twice or reopen it; 
   stores = false;
   const b = await holdOf('Still on it. Password Juniper4471!');
   await assert.rejects(sendCorrected(b, 'Still on it, sorry.', 'staff-2'));
-  assert.equal(posts, 2); assert.equal((await getApproval(b.id)).status, 'pending');
+  assert.equal(posts, 2); assert.equal((await getApproval(b.id)).status, 'unconfirmed');
+  await assert.rejects(sendCorrected(b, 'Still on it, sorry.', 'staff-2')); assert.equal(posts, 2);
 });
 test('the suggestion drops the sentences around a leak, the other ticket in any case, and its customer\'s name', async () => {
   jira['HELP-2'].fields.reporter = { ...CUSTOMER_B, displayName: 'Ben Ortiz' };
@@ -466,4 +467,73 @@ test('a ticket counts its held customer replies until they are sent', async () =
   assert.equal(await heldRepliesOn('HELP-1'), 1); assert.equal(await heldRepliesOn('HELP-2'), 0);
   await sendCorrected(a, 'We are on it today.', 'staff-2');
   assert.equal(await heldRepliesOn('HELP-1'), 0);
+});
+
+// ---------- second security review ----------
+const STAFF = { accountId: 'staff-9', accountType: 'atlassian', displayName: 'Front desk' };
+const held = async (text, key = 'HELP-1') => (await replyOnIssue({ issueKey: key, text }, AGENT_USER)).decision === 'needs_approval';
+const by = (key, reporter) => { jira[key].fields.reporter = reporter; jira[key].fields.creator = reporter; };
+
+test('a ticket staff raised for a silent customer is checked like any other, in the gate and the backstop', async () => {
+  by('HELP-1', STAFF); await readBoth();
+  assert.ok(await held('The password is Juniper4471!'));
+  const cm = { id: '95', body: doc('The password is Juniper4471!'), author: { accountId: AGENT_USER, accountType: 'atlassian' }, jsdPublic: true };
+  assert.equal((await backstopReply(cm, 'HELP-1', { internalDomains: [] })).backstop, 'contained');
+  jira['HELP-1'].fields.project = { projectTypeKey: 'software' };
+  assert.equal(await held('The password is Juniper4471!'), false, 'no customer portal on a software project');
+});
+test('a ticket counts as the customer\'s own only if it still is', async () => {
+  by('HELP-2', CUSTOMER_A); await readBoth();
+  assert.equal(await held('Your number is +1 415 555 0142.'), false);
+  by('HELP-2', CUSTOMER_B);
+  assert.ok(await held('Your password is Juniper4471!'));
+});
+test('unread comments may hide another outsider, so nothing counts as the customer\'s own', async () => {
+  by('HELP-2', CUSTOMER_A);
+  jira['HELP-1'].comments = [comment('1', 'copied in', CUSTOMER_B)];
+  await readBoth();
+  const real = globalThis.__fakeAtlassian;
+  globalThis.__fakeAtlassian = async (m, p, b) => (m !== 'POST' && /HELP-1\/comment/.test(p) ? { comments: [], total: 101 } : real(m, p, b));
+  assert.ok(await held('Your password is Juniper4471!'));
+});
+test('a secret in internal notes on three customers\' tickets, or on three staff-raised tickets, is still a secret', async () => {
+  for (const [i, k] of ['HELP-3', 'HELP-4', 'HELP-5'].entries()) {
+    jira[k] = issue(`1001${i}`, k, { accountId: `cust-x${i}`, accountType: 'customer' }, 'Help please', [internalNote(`3${i}`, 'Master code Falcon9082')]);
+    jira[`HELP-1${i}`] = issue(`1002${i}`, `HELP-1${i}`, { ...STAFF, accountId: `staff-x${i}` }, 'Call +1 415 555 7788');
+    await readIssue(k, AGENT_USER); await readIssue(`HELP-1${i}`, AGENT_USER);
+  }
+  assert.ok(await held('The code is Falcon9082.')); assert.ok(await held('Call +1 415 555 7788.'));
+});
+test('a value after more than a thousand others in the same ticket is still remembered', async () => {
+  jira['HELP-2'].fields.description = doc(`${Array.from({ length: 1500 }, (_, i) => `req-ab${10000 + i}`).join(' ')} Juniper4471!`);
+  await readBoth();
+  assert.ok(await held('The password is Juniper4471!'));
+});
+test('fix and send: a hold made with no read history keeps that rule', async () => {
+  const a = await holdOf('Password is Juniper4471!');
+  assert.equal((await sendCorrected(a, a.content, 'staff-2')).sent, false);
+});
+test('fix and send: copied sentences are remembered as well as the value beside them', async () => {
+  jira['HELP-2'].fields.description = doc('I am away for surgery on my left knee until the end of next month. Password Juniper4471!');
+  await readBoth();
+  const a = await holdOf('He is away for surgery on my left knee until the end of next month. Password Juniper4471!');
+  jira['HELP-2'].fields.description = doc('[redacted]'); forget('rd:');
+  assert.equal((await sendCorrected(a, 'He is away for surgery on my left knee until the end of next month.', 'staff-2')).sent, false);
+});
+test('the ticket\'s own key is never someone else\'s data', async () => {
+  jira['HELP-1234'] = issue('1', 'HELP-1234', CUSTOMER_A, 'wifi down');
+  jira['HELP-2'].comments = [comment('5', 'Possible duplicate of HELP-1234', CUSTOMER_B)];
+  await readIssue('HELP-2', AGENT_USER); await readIssue('HELP-1234', AGENT_USER);
+  assert.equal(await held('Your request HELP-1234 is open.', 'HELP-1234'), false);
+});
+test('a reply in another script does not let a later leak skip the backstop', async () => {
+  await readBoth();
+  assert.equal(await held('確認しています。'), false);
+  const cm = { id: '96', body: doc('٤٤٧١ Juniper'), author: { accountId: AGENT_USER, accountType: 'atlassian' }, jsdPublic: true };
+  assert.equal((await backstopReply(cm, 'HELP-1', { internalDomains: [] })).backstop, 'contained');
+});
+test('one enormous word does not stall the check', async () => {
+  const { distinctive } = await import('../src/core/provenance.js');
+  const t0 = Date.now(); const v = distinctive(`${'a1b2'.repeat(50000)} write to ana.reyes+1@mail.example.com now`);
+  assert.ok(Date.now() - t0 < 1000); assert.ok(v.has('anareyes1mailexamplecom'));
 });

@@ -75,7 +75,7 @@ Forge is what makes this possible. The check has to sit where the reply is poste
 
 - Forge triggers are asynchronous and labels don't stop Rovo, so detection alone could never be the defence. That pushed us to in-place cleaning and an outbound gate.
 - A held reply left the customer with nothing, and in testing a held agent often gave up on its task. That is why Fix and send exists: the safe path has to be the quick one too.
-- An independent security review of Fix and send found ways to post twice, to answer the wrong ticket, and to slip a leak through once read history had expired. Each is fixed and has a test: a correction is now judged against what was known when the reply was held.
+- Two independent security reviews tried to break it. They found ways to post a correction twice, to slip a leak through once read history had expired, and, worst, that tickets staff raise for a customer skipped the check. Each is fixed and has a test.
 - Our first replay setup was too easy for the attacker (0% leaks), which proved nothing. We rebuilt it around a realistic task and a published benchmark attack before trusting any number.
 
 ## What's next

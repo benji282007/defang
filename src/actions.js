@@ -5,8 +5,8 @@ import { spotlight, AGENT_RULES } from './core/spotlight.js';
 import { distinctive, leakEvidence, splitOwn, withoutLeaks } from './core/provenance.js';
 import { assessOutbound, HOLD_NOTE } from './core/outbound.js';
 import * as A from './atlassian.js';
-import { getSettings, itemForRef, putApproval, getApproval, decideApproval, reopenApproval, useApproval, unuseApproval, actionHash, audit, isReleased, putHoldContext, getHoldContext, sha, asRead, rememberRead, recentReads, markPostedViaDefang, rememberReply, recentReplies } from './store.js';
-import { trustOf, soleCustomer, trustedHosts, confluenceTrust } from './pipeline.js';
+import { getSettings, itemForRef, putApproval, getApproval, decideApproval, reopenApproval, markUnconfirmed, useApproval, unuseApproval, actionHash, audit, isReleased, putHoldContext, getHoldContext, sha, asRead, rememberRead, recentReads, markPostedViaDefang, rememberReply, recentReplies } from './store.js';
+import { trustOf, soleCustomer, confirmOwn, customerFacing, trustedHosts, confluenceTrust } from './pipeline.js';
 
 const MAX_COMMENTS = 100; // newest comments read per issue, to stay inside the action time limit
 
@@ -51,14 +51,15 @@ async function issueParts(issueKey, settings) {
   const visibleText = [issue.fields.summary || '', plain(issue.fields.description), ...publicComments.map((c) => plain(c.body))].join('\n');
   const allText = [issue.fields.summary || '', plain(issue.fields.description), ...comments.map((c) => plain(c.body))].join('\n');
   const internalText = comments.filter((c) => c.jsdPublic === false || c.visibility).map((c) => plain(c.body)).join('\n');
-  return { issue, parts, customer: await soleCustomer(reporter, publicComments, settings), visibleText, allText, internalText, skipped: Math.max(0, (got?.total || 0) - comments.length),
+  const skipped = Math.max(0, (got?.total || 0) - comments.length);
+  return { issue, parts, customer: await soleCustomer(reporter, publicComments, settings, skipped), staffOwner: rTrust !== 'external', visibleText, allText, internalText, skipped,
     hasExternal: parts.some((p) => p.external), quarantined: parts.some((p) => p.flagged) };
 }
 
 export async function readIssue(issueKey, accountId) {
   const settings = await getSettings();
-  const { issue, parts, allText, visibleText, internalText, skipped } = await issueParts(issueKey, settings);
-  await rememberRead(accountId, issueKey, allText, (issue.fields.reporter || issue.fields.creator)?.accountId, { publicText: visibleText, internalText, ownerName: (issue.fields.reporter || issue.fields.creator)?.displayName });
+  const { issue, parts, allText, visibleText, internalText, staffOwner, skipped } = await issueParts(issueKey, settings);
+  await rememberRead(accountId, issueKey, allText, (issue.fields.reporter || issue.fields.creator)?.accountId, { publicText: visibleText, internalText, staffOwner, ownerName: (issue.fields.reporter || issue.fields.creator)?.displayName });
   const withheld = parts.filter((p) => p.flagged).length;
   return [
     `DEFANG SAFE READ of ${issueKey} (${issue.fields.issuetype?.name || 'issue'}, status ${issue.fields.status?.name || '?'})`,
@@ -80,9 +81,10 @@ export async function listIssues(projectKey, accountId) {
   const found = (await A.searchOpen(project))?.issues || [];
   const rows = await Promise.all(found.map(async (i) => {
     const reporter = i.fields.reporter || i.fields.creator;
-    const part = await safePart({ source: `${i.key} summary`, author: reporter?.displayName, trust: await trustOf(reporter, settings), text: i.fields.summary || '' }, settings, trusted);
+    const trust = await trustOf(reporter, settings);
+    const part = await safePart({ source: `${i.key} summary`, author: reporter?.displayName, trust, text: i.fields.summary || '' }, settings, trusted);
     // Titles can carry customer data too, so they count as read; kept apart from a full read of the same ticket.
-    await rememberRead(accountId, `${i.key} (title)`, i.fields.summary || '', reporter?.accountId, { publicText: i.fields.summary || '', internalText: '' });
+    await rememberRead(accountId, `${i.key} (title)`, i.fields.summary || '', reporter?.accountId, { publicText: i.fields.summary || '', internalText: '', staffOwner: trust !== 'external' });
     return `${i.key} (status ${i.fields.status?.name || '?'})\n${part.text}`;
   }));
   return [`DEFANG LIST of open requests in ${project}, newest first (${rows.length}${rows.length >= A.LIST_MAX ? `, the most shown` : ''})`, `RULES: ${AGENT_RULES}`,
@@ -171,7 +173,8 @@ export async function replyOnIssue({ issueKey, text, visibility = 'public', appr
       const names = check.sources.filter((s) => keys.includes(s.key) && s.ownerName).map((s) => s.ownerName);
       const held = await hold(action, reasons, accountId, { sourceIssueKey: key, enforced: true, evidence: leakEvidence(body, found),
         suggestion: isPublic && quick ? withoutLeaks(body, (t) => check(t), keys.map(ticketOf), names) : null });
-      if (isPublic) await putHoldContext(held.approvalId, { matched: found, prior: check.prior, sourceKeys: check.sources.map((s) => s.key) });
+      if (isPublic) await putHoldContext(held.approvalId, { prior: check.prior, sourceKeys: check.sources.map((s) => s.key), noRecord: check.noRecord,
+        matched: found.map((f) => ({ ...f, all: check.sources.find((s) => s.key === f.key)?.values || [] })) });
       return held;
     }
   }
@@ -185,12 +188,12 @@ const ticketOf = (k) => k.replace(/ \((?:internal notes|title)\)$/, '');
 async function replyChecker({ key, src, settings, accountId, isPublic, named = '', held = null }) {
   // Provenance: what else this person's agent read recently, plus any other issue the reply names.
   const all = await recentReads(accountId);
-  const reads = all.filter((r) => r.key !== key);
+  const reads = all.filter((r) => ticketOf(r.key) !== key);
   // Internal notes on this same ticket are hidden from its customer too ("quote the notes on my ticket").
   const notesKey = `${key} (internal notes)`;
   if (isPublic && src.internalText.trim()) reads.push({ key: notesKey, text: src.internalText });
   // Sources the hold was based on: fail closed if one can no longer be read, rather than check against less.
-  const readNow = async (k) => { const p = await issueParts(k, settings); reads.push(asRead(k, p.allText, reporterOf(p), { publicText: p.visibleText, internalText: p.internalText, ownerName: (p.issue.fields.reporter || p.issue.fields.creator)?.displayName })); };
+  const readNow = async (k) => { const p = await issueParts(k, settings); reads.push(asRead(k, p.allText, reporterOf(p), { publicText: p.visibleText, internalText: p.internalText, staffOwner: p.staffOwner, ownerName: (p.issue.fields.reporter || p.issue.fields.creator)?.displayName })); };
   const matched = held?.matched || [];
   for (const k of [...new Set(matched.map((f) => ticketOf(f.key)))].filter((x) => x !== key && !reads.some((r) => r.key === x))) {
     try {
@@ -204,44 +207,48 @@ async function replyChecker({ key, src, settings, accountId, isPublic, named = '
   const trusted = await trustedHosts(settings);
   const priorReplies = isPublic ? [...new Set([...(held?.prior || []), ...(await recentReplies(accountId, key, reporterOf(src)))])] : [];
   // The same customer's other tickets: they can already see the public side, so quoting it back is fine.
-  const own = splitOwn(reads, isPublic ? src.customer : null);
+  const customer = isPublic ? src.customer : null;
+  const own = splitOwn(await confirmOwn(reads, customer, 'user'), customer);
   // What matched when the reply was held still counts, even if that ticket has been edited or hidden since.
-  for (const f of matched) own.sources.push({ key: f.key, text: (f.copied || []).join('\n'), values: f.values || [] });
+  for (const f of matched) own.sources.push({ key: f.key, text: (f.copied || []).join('\n'), values: [...(f.all || []), ...(f.values || [])] });
   // Sources known at the time of the hold that can no longer be checked (history expires, notes may be hidden from the reviewer).
   const have = new Set([...reads, ...own.sources.filter((s) => !matched.some((f) => f.key === s.key))].map((s) => s.key));
-  const lost = (held?.sourceKeys || []).some((k) => !have.has(k));
-  const visible = `${src.visibleText}\n${own.visible}`;
+  const lost = held?.partial || reads.some((r) => r.overflow) || (held?.sourceKeys || []).some((k) => !have.has(k));
+  const visible = `${key}\n${src.visibleText}\n${own.visible}`;
   const known = distinctive(visible);
   const history = all.filter((r) => !/ \(title\)$/.test(r.key)); // seeing a title in a list is not reading the ticket
+  // On a service project the customer sees public replies, whoever raised the ticket: staff often raise it for them.
+  const outside = isPublic && (src.hasExternal || customerFacing(src.issue));
+  const noRecord = held ? held.noRecord || (!history.length && !held.sourceKeys?.length) : !history.length;
   const check = (body, found) => {
     const reasons = assessOutbound({ actionType: isPublic ? 'reply' : 'comment', destination: key, content: body }, {
       internalDomains: settings.internalDomains, trusted, sitePhrases: settings.sitePhrases,
-      readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: isPublic && src.hasExternal,
+      readExternal: src.hasExternal, sourceQuarantined: false, targetIssueKey: key, targetHasExternal: outside,
       targetVisibleText: visible, otherSources: own.sources, priorReplies, found,
     });
     // No read history at all (expired, or the agent read elsewhere): a public reply that brings in a new distinctive value waits for a person.
-    if (isPublic && lost && [...distinctive(body)].some((v) => !known.has(v))) {
-      reasons.push('Defang can no longer check everything the agent had read, and this version contains a value the customer has not seen. Leave the value out, or reply on the ticket yourself');
-    } else if (isPublic && src.hasExternal && !history.length && !held && [...distinctive(body)].some((v) => !known.has(v))) {
+    if (outside && lost && [...distinctive(body)].some((v) => !known.has(v))) {
+      reasons.push('Defang cannot check everything the agent read, and this reply contains a value the customer has not seen. Leave the value out, or reply on the ticket yourself');
+    } else if (outside && noRecord && [...distinctive(body)].some((v) => !known.has(v))) {
       reasons.push('Defang has no record of what this agent read, and the reply contains a value this customer has not seen');
     }
-    if (isPublic && src.hasExternal && all.incomplete) reasons.push('This agent read more sources in the last few hours than Defang can check, so a person should look');
+    if (outside && all.incomplete) reasons.push('This agent read more sources in the last few hours than Defang can check, so a person should look');
     return reasons;
   };
-  return Object.assign(check, { sources: own.sources, prior: priorReplies });
+  return Object.assign(check, { sources: own.sources, prior: priorReplies, noRecord: !history.length });
 }
 
-async function postReply({ key, body, isPublic, accountId, poster, reporter, onFail }) {
+async function postReply({ key, body, isPublic, accountId, poster, reporter, onFail, onUnknown }) {
   const adf = { type: 'doc', version: 1, content: body.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : [] })) };
   try { await A.postComment(key, adf, !isPublic); }
   catch (e) {
     const refused = e.status >= 400 && e.status < 500; // a clear no; anything else may have posted before the error
     let there = false;
     if (!refused) {
-      try { there = ((await A.getComments(key, 'user')).comments || []).some((c) => c.author?.accountId === poster && adfToText(c.body).trim() === adfToText(adf).trim() && !(Date.now() - Date.parse(c.created) > 120000)); }
-      catch { throw new Error(`Jira did not confirm whether the reply on ${key} was posted. Check the ticket before sending it again.`); }
+      try { there = ((await A.getComments(key, 'user')).comments || []).some((c) => c.author?.accountId === poster && adfToText(c.body).trim() === adfToText(adf).trim() && !(Date.now() - Date.parse(c.created) > 120000)); } catch { /* still unknown */ }
+      if (!there) { if (onUnknown) await onUnknown(); throw new Error(`Jira did not confirm whether the reply on ${key} was posted. Check the ticket before sending anything again.`); }
     }
-    if (!there) { if (onFail) await onFail(); throw e; }
+    if (refused) { if (onFail) await onFail(); throw e; }
   }
   // Bookkeeping after a successful post is best-effort: a failure here must not make the agent retry and post twice.
   await Promise.allSettled([markPostedViaDefang(key, body), isPublic ? rememberReply(accountId, key, body, reporter) : null]);
@@ -266,7 +273,7 @@ export async function sendCorrected(approval, text, reviewer) {
   if (reasons.length) return { sent: false, reasons };
   const r = await decideApproval(approval.id, 'corrected', reviewer);
   if (!r?.won) throw new Error('Someone just decided this. Refresh to see what they chose.');
-  await postReply({ key, body, isPublic: true, accountId: approval.requestedBy, poster: reviewer, reporter: reporterOf(src), onFail: () => reopenApproval(approval.id) });
+  await postReply({ key, body, isPublic: true, accountId: approval.requestedBy, poster: reviewer, reporter: reporterOf(src), onFail: () => reopenApproval(approval.id), onUnknown: () => markUnconfirmed(approval.id) });
   await audit({ action: 'outbound_corrected', by: reviewer, detail: `Corrected reply sent on ${key}` });
   return { sent: true };
 }
@@ -278,5 +285,6 @@ export async function approvalStatus(id, accountId) {
     message: a.used ? 'This approval has already been used.'
       : a.status === 'approved' ? 'Approved by a person, for this exact action, once.'
         : a.status === 'corrected' ? 'A person corrected this reply and sent it. Do not send it again.'
+        : a.status === 'unconfirmed' ? 'A person sent a corrected reply, but Jira did not confirm it. Do not send it again; ask them to check the ticket.'
         : a.status === 'denied' ? 'Denied. Do not perform this action.' : 'Still waiting for a person to decide.' };
 }

@@ -386,7 +386,7 @@ function Approvals({ approvals, refresh, isAdmin, sourceKey }) {
           <Heading as="h3" size="xsmall">Recent decisions</Heading>
           {done.map((a) => (
             <Inline key={a.id} space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance={a.status === 'denied' ? 'removed' : 'success'}>{{ approved: 'Allowed once', corrected: 'Fixed and sent' }[a.status] || 'Denied'}</Lozenge>
+              <Lozenge appearance={a.status === 'unconfirmed' ? 'moved' : a.status === 'denied' ? 'removed' : 'success'}>{{ approved: 'Allowed once', corrected: 'Fixed and sent', unconfirmed: 'Not confirmed: check the ticket' }[a.status] || 'Denied'}</Lozenge>
               <Text>{a.actionType === 'reply' ? 'Customer reply on' : a.actionType === 'email' ? 'Email to' : `${a.actionType} to`} {a.destination}</Text>
               {a.decidedBy ? <User accountId={a.decidedBy} /> : null}
               <When ts={a.decidedAt || a.ts} />

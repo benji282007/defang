@@ -143,9 +143,15 @@ export async function decideApproval(id, status, by, note) {
  */
 export async function putHoldContext(id, ctx) {
   const size = Buffer.byteLength(JSON.stringify(ctx));
-  await kvs.set(`approvalCtx:${id}`, size > 150000 ? { tooBig: true } : ctx);
+  const lean = { ...ctx, partial: true, matched: (ctx.matched || []).map(({ all, ...f }) => f) }; // without the rest of each source's values
+  await kvs.set(`approvalCtx:${id}`, size <= 150000 ? ctx : Buffer.byteLength(JSON.stringify(lean)) <= 150000 ? lean : { tooBig: true });
 }
 export const getHoldContext = (id) => kvs.get(`approvalCtx:${id}`);
+/** Jira did not say whether the corrected reply was posted: a person must look, and it can't be sent again from here. */
+export async function markUnconfirmed(id) {
+  const cur = await getApproval(id);
+  if (cur) await kvs.set(`approval:${id}`, { ...cur, status: 'unconfirmed' });
+}
 /** If posting a corrected reply fails, put the held reply back so a person can try again. */
 export async function reopenApproval(id) {
   const cur = await getApproval(id);
@@ -186,7 +192,8 @@ export async function unuseApproval(id) {
 }
 
 // ---- replies Defang itself posted (already checked), so the backstop does not check them twice ----
-const postedKey = (issueKey, t) => `posted:${sha(`${String(issueKey || '').toUpperCase()}|${String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '')}`)}`;
+const postedKey = (issueKey, t) => { const s = String(t || '').normalize('NFKC').toLowerCase(); // every script counts, not only Latin
+  return `posted:${sha(`${String(issueKey || '').toUpperCase()}|${s.replace(/[^\p{L}\p{N}]/gu, '') || s.trim()}`)}`; };
 export const markPostedViaDefang = (issueKey, t) => kvs.set(postedKey(issueKey, t), Date.now());
 export const postedViaDefang = async (issueKey, t) => !!(await kvs.get(postedKey(issueKey, t)));
 
@@ -199,9 +206,15 @@ const capBytes = (t, max) => { let s = String(t || ''); while (Buffer.byteLength
 const READ_CAP = 500;
 /** `split` = { publicText, internalText } when the source is a ticket: what its customer can see, and what they cannot. */
 export const asRead = (key, text, owner, split) => {
-  const values = (t) => [...distinctive(t)].slice(0, 400); // from the full text; the passage check uses the first 15 KB
-  return { key, owner: owner || null, text: capBytes(text, 15000), values: values(text),
-    ...(split ? { publicText: capBytes(split.publicText, 15000), publicValues: values(split.publicText), ownerName: split.ownerName || '', internalText: capBytes(split.internalText, 15000), internalValues: values(split.internalText) } : {}) };
+  // Values come from the full text (the passage check uses the first 15 KB). A very long value is kept by its start;
+  // past 50 KB of values the read is marked, and replies that bring in an unknown value then wait for a person.
+  let overflow = false;
+  const values = (t) => { const out = []; let size = 0;
+    for (const v of distinctive(t)) { const x = v.slice(0, 200); size += Buffer.byteLength(x) + 3; if (size > 50000) { overflow = true; break; } out.push(x); }
+    return out; };
+  const read = { key, owner: owner || null, text: capBytes(text, 15000), values: values(text),
+    ...(split ? { publicText: capBytes(split.publicText, 15000), publicValues: values(split.publicText), ownerName: split.ownerName || '', staffOwner: !!split.staffOwner, internalText: capBytes(split.internalText, 15000), internalValues: values(split.internalText) } : {}) };
+  return overflow ? { ...read, overflow } : read;
 };
 export async function rememberRead(accountId, key, text, owner, split) {
   if (!accountId || !key) return;

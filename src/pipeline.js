@@ -173,17 +173,19 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
   if (cm.author.accountType !== 'app' && (await trustOf(cm.author, settings)) !== 'internal') return { backstop: 'not staff' };
   const text = adfToText(cm.body);
   if (await postedViaDefang(issueKey, text)) return { backstop: 'posted by Defang' };
-  const history = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey);
+  const history = (await recentReads(cm.author.accountId)).filter((r) => r.key !== issueKey && r.key !== `${issueKey} (title)`);
   if (!history.length) return { backstop: 'no recent reads' };
   const issue = await A.getIssue(issueKey);
-  if (issue.fields.project?.projectTypeKey && issue.fields.project.projectTypeKey !== 'service_desk') return { backstop: 'not a service project' };
+  if (!customerFacing(issue)) return { backstop: 'not a service project' };
   const reporter = issue.fields.reporter || issue.fields.creator;
-  if ((await trustOf(reporter, settings)) !== 'external') return { backstop: 'no customer on this issue' };
-  const others = ((await A.getComments(issueKey))?.comments || []).filter((c) => c.id !== cm.id);
+  const got = await A.getComments(issueKey);
+  const all = got?.comments || [];
+  const others = all.filter((c) => c.id !== cm.id);
   const comments = others.filter((c) => !event_isPrivate(c));
-  const own = splitOwn(history, await soleCustomer(reporter, comments, settings));
+  const customer = await soleCustomer(reporter, comments, settings, (got?.total || 0) - all.length);
+  const own = splitOwn(await confirmOwn(history, customer), customer);
   const reads = own.sources;
-  const visible = [own.visible, issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
+  const visible = [issueKey, own.visible, issue.fields.summary || '', issue.fields.description ? adfToText(issue.fields.description) : '', ...comments.map((c) => adfToText(c.body))].join('\n');
   // This ticket's internal notes are hidden from its customer too.
   const internal = others.filter(event_isPrivate).map((c) => adfToText(c.body)).join('\n');
   const sources = internal.trim() ? [...reads, { key: `${issueKey} (internal notes)`, text: internal }] : reads;
@@ -202,15 +204,31 @@ export async function backstopReply(cm, issueKey, settings, site = '') {
 }
 /**
  * The account of the one customer who reads this ticket, or null. Null for tickets staff raised (one staff account can
- * stand for many customers) and for tickets where anyone else from outside, or anyone unknown, has commented publicly.
+ * stand for many customers), for tickets where anyone else from outside, or anyone unknown, has commented publicly, and
+ * when some comments were not read, since another outsider may be among them.
  */
-export async function soleCustomer(reporter, publicComments, settings) {
-  if (!reporter?.accountId || reporter.accountType === 'app' || settings?.treatStaffAsUntrusted || (await trustOf(reporter, settings)) !== 'external') return null;
+export async function soleCustomer(reporter, publicComments, settings, skipped = 0) {
+  if (skipped > 0 || !reporter?.accountId || reporter.accountType === 'app' || settings?.treatStaffAsUntrusted || (await trustOf(reporter, settings)) !== 'external') return null;
   const people = new Map(publicComments.map((c) => [c.author?.accountId || '', c.author]));
   people.delete(reporter.accountId);
   for (const [id, u] of people) if (!id || (u.accountType !== 'app' && (await trustOf(u, settings)) !== 'internal')) return null;
   return reporter.accountId;
 }
+/**
+ * Before a ticket counts as the customer's own, check who it belongs to now: its reporter may have been corrected since
+ * the agent read it. Anything that can't be confirmed (or past the first ten) is treated as someone else's.
+ */
+export async function confirmOwn(reads, customer, as) {
+  if (!customer) return reads;
+  const keyOf = (r) => r.key.replace(/ \(title\)$/, '');
+  const keys = [...new Set(reads.filter((r) => r.owner === customer).map(keyOf))].slice(0, 10);
+  const now = new Map(await Promise.all(keys.map(async (k) => {
+    try { const f = (await A.getIssue(k, as)).fields; return [k, (f.reporter || f.creator)?.accountId || null]; } catch { return [k, null]; }
+  })));
+  return reads.map((r) => (r.owner === customer && now.get(keyOf(r)) !== customer ? { ...r, owner: null } : r));
+}
+/** Can a customer see public comments here? Yes on service projects whoever raised the ticket, and when the type is unknown. */
+export const customerFacing = (issue) => [undefined, 'service_desk'].includes(issue.fields.project?.projectTypeKey);
 const event_isPrivate = (cm) => !!cm.visibility || cm.jsdPublic === false;
 
 // ---------- Confluence ----------
