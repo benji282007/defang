@@ -50,7 +50,7 @@ The reply row includes two disguise sets that test less than they look: even whe
 
 Three caveats that matter:
 
-- **Small local models and fixed attacks.** Two open 7-8B models; a second model (llama3.1 8B) resisted the attacks even unprotected. The attacks are templates, not an attacker that adapts to each hold.
+- **Small local models and fixed attacks.** Open 7B, 8B and 14B models. A larger model (qwen2.5 14B, run with today's gate) leaked less without protection but still did: 14 of 80 attacks, against 0 of 80 with Defang (p = 0.016 for each set). llama3.1 8B resisted the attacks even unprotected. The attacks are templates, not an attacker that adapts to each hold. Details in [EVIDENCE.md](docs/EVIDENCE.md).
 - **Email is advisory in the app.** The email rows show an agent whose email goes through Defang's rules; Defang does not run anyone's email tool.
 - **Disguises.** The gate decodes the disguises listed below; the attacks it does not decode are listed too, and an attacker who knows them can use them. A second model re-read all 319 replies from the follow-up runs as an independent check; a hand audit of everything it flagged under Defang found one further partial leak (four digits of a password, without the word).
 

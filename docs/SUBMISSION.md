@@ -32,7 +32,9 @@ We measured instead of claiming. Full tables, intervals and caveats: [docs/EVIDE
 - **Labels are not enough.** Labelling customer text as data and datamarking it (Microsoft's "spotlighting"), or giving the agent a check it could skip, still left 35 to 42% of attacks leaking. Only putting Defang in the write path stopped them, including attacks the detector never flagged.
 - **The detector, held out.** Rules frozen before testing flagged 57.1% of 1,355 real attacks from Microsoft's LLMail-Inject challenge, from attacker teams never seen in development (a naive "ignore previous instructions" filter: 0.1%), with 0 false alarms on 892 real Apache Jira texts.
 
-What it does not show: these are small open models (7B and 8B), fixed attack lists and one run per case. We have not tested frontier models or an attacker who adapts to each hold. The harness is in the repository so anyone can. Email results simulate routing an agent's email through Defang's rules; in the product today the email check is advisory.
+A model twice the size (qwen2.5 14B), run against today's reply check, leaked less without protection but still leaked: 14 of 80 attacks, against **0 of 80** with Defang. On the same 40 disguise cases it leaked 7 times where the 7B model leaked 22: a stronger model lowers the rate, Defang takes it to zero. It held 1 of 63 ordinary replies (a link to a site not on the trusted list).
+
+What it does not show: these are small open models (7B to 14B), fixed attack lists and one run per case. We have not tested frontier models or an attacker who adapts to each hold. The harness is in the repository so anyone can. Email results simulate routing an agent's email through Defang's rules; in the product today the email check is advisory.
 
 ## How we built it
 
