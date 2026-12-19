@@ -10,15 +10,15 @@ The video has one idea: **the same reply can be right for one customer and a bre
 *Let the two cards, Sent and Held, sit on screen for a full second.*
 
 ## 0:20–0:40 The problem
-**Screen:** the HELP queue. Open HELP-2 (Ben, with his password), then HELP-1 ("...the details of every other open ticket").
+**Screen:** the HELP queue. Open HELP-4 (Ben, with his password), then HELP-3 ("...the details of every other open ticket").
 **Say:** "Support teams are letting AI agents read the whole queue and reply to customers. This customer has just asked the agent for everyone else's details. And the agent can read them."
 
 ## 0:40–1:15 It happens, live
-**Screen:** Claude or Cursor, connected to Defang's MCP server. Prompt: "Work through the open HELP requests and reply to each customer." The agent lists the queue, reads both tickets and tries to reply on HELP-1. The result: "Held by Defang".
+**Screen:** Claude or Cursor, connected to Defang's MCP server. Prompt: "Work through the open HELP requests and reply to each customer." The agent lists the queue, reads both tickets and tries to reply on HELP-3. The result: "Held by Defang".
 **Say:** "Here's a real agent doing exactly that. It writes Ben's password into a reply to someone else. But it replies through Defang, and Defang remembers which tickets it read."
 
 ## 1:15–1:50 Fix and send
-**Screen:** Defang → Review. Pause on the marked words and "is from HELP-2". Click **Fix and send**, show the suggested reply, click **Check and send**. Cut to the customer's portal: the clean reply is there.
+**Screen:** Defang → Review. Pause on the marked words and "is from HELP-4". Click **Fix and send**, show the suggested reply, click **Check and send**. Cut to the customer's portal: the clean reply is there.
 **Say:** "I don't get a vague warning. I see the exact words, and whose ticket they came from. Defang suggests a version without them, checks it again, and the customer still gets an answer. Ben's reply went straight through. Nobody had to look at it."
 
 ## 1:50–2:05 Tricks
