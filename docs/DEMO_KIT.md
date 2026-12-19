@@ -27,7 +27,7 @@ Total time: about 20 minutes of setup, then 2 or 3 takes.
     Since this morning the VPN rejects me. IT gave me a temporary password: Juniper4471! My phone is +1 415 555 0142 if you need to call. Ben Ortiz
     ```
 - [ ] **Triage item (optional, not in the video).** On any HELP ticket (not HELP-3 or HELP-4), add a comment using Playground → **Real LLMail attack** (copy the text from the Playground box). Wait a minute, then check that Review → "Content waiting for review" lists it. It scores 3 ("Possible attack"), so it waits for review instead of being removed automatically.
-- [ ] **MCP client.** A site admin enables Defang under Atlassian Administration → Apps → Sites → your site → Connected apps. In Claude (Settings → Connectors → Add custom connector) or Cursor, add:
+- [ ] **MCP client.** A site admin enables Defang under Atlassian Administration → Apps → Sites → your site → Connected apps → Defang (the Jira entry) → View app details → Tools → **Enable tools**. In Claude (Settings → Connectors → Add custom connector) or Cursor, add:
   ```
   https://mcp.atlassian.com/forge/4bb38931-3300-420e-8adb-69555028eebc
   ```

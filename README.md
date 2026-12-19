@@ -125,7 +125,7 @@ forge install --site <your-site>.atlassian.net --product jira
 forge install --site <your-site>.atlassian.net --product confluence
 ```
 
-To expose the MCP tools to an external client, a site admin enables the app under Atlassian Administration > Apps > Sites > your site > Connected apps; the server URL is `https://mcp.atlassian.com/forge/<appId>`.
+To expose the MCP tools to an external client, a site admin enables the app under Atlassian Administration > Apps > Sites > your site > Connected apps > Defang (the Jira entry) > View app details > Tools > Enable tools; the server URL is `https://mcp.atlassian.com/forge/<appId>`.
 
 ## Data and credits
 
