@@ -2,7 +2,7 @@
 
 ## Tagline
 
-The last check before an AI reply reaches the wrong customer.
+The last check before an AI reply reaches the wrong customer. A real AI support agent leaked another customer's password in 78 of 170 attacks; through Defang, 1 of 168 (plus one four-digit partial).
 
 ## Category and bonus prizes
 
