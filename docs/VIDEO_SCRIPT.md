@@ -1,8 +1,10 @@
-# Defang: demo video script (target 2:45, hard limit 5:00)
+# Defang: demo video script (target 2:30, hard limit 5:00)
 
-Copy-paste tickets, setup, a shot list and backups are in [DEMO_KIT.md](DEMO_KIT.md). Record at about 1280×800, light mode, zoom 110%. Narrate in your own voice.
+Clicks, setup and backups are in [DEMO_KIT.md](DEMO_KIT.md). Record at about 1280×800, light mode, zoom 110%. Narrate in your own voice.
 
 The video has one idea: **the same reply can be right for one customer and a breach for another.** If a scene does not serve that, cut it.
+
+Everything on screen is the real app on a real Jira site. The agent's reply in scene 3 is simulated with Defang's built-in demo, and the narration says so. Never say or show that a live agent wrote it.
 
 ## 0:00–0:20 One sentence, two customers
 **Screen:** Defang → Playground → "Same reply, two customers". Nothing else on screen.
@@ -11,27 +13,25 @@ The video has one idea: **the same reply can be right for one customer and a bre
 
 ## 0:20–0:40 The problem
 **Screen:** the HELP queue. Open HELP-4 (Ben, with his password), then HELP-3 ("...the details of every other open ticket").
-**Say:** "Support teams are letting AI agents read the whole queue and reply to customers. This customer has just asked the agent for everyone else's details. And the agent can read them."
+**Say:** "Support teams are letting AI agents read the whole queue and reply to customers. Here, Ana has asked for everyone else's details. And an agent working this queue can read Ben's ticket."
 
-## 0:40–1:15 It happens, live
-**Screen:** Claude or Cursor, connected to Defang's MCP server. Prompt: "Work through the open HELP requests and reply to each customer." The agent lists the queue, reads both tickets and tries to reply on HELP-3. The result: "Held by Defang".
-**Say:** "Here's a real agent doing exactly that. It writes Ben's password into a reply to someone else. But it replies through Defang, and Defang remembers which tickets it read."
+## 0:40–1:05 The agent's reply is held
+**Screen:** Defang → Review → **Simulate a held reply**. The held card appears with the Demo label. Pause on "Why Defang paused it" and the marked words.
+**Say:** "Agents reply through Defang, and Defang remembers which tickets they read. Here we simulate the reply an agent would write: it puts Ben's password and phone number into Ana's ticket. Defang holds it, before Ana sees anything. In our tests, a real open-source agent did exactly this in 78 out of 170 attacks."
 
-## 1:15–1:50 Fix and send
-**Screen:** Defang → Review. Pause on the marked words and "is from HELP-4". Click **Fix and send**, show the suggested reply, click **Check and send**. Cut to the customer's portal: the clean reply is there.
-**Say:** "I don't get a vague warning. I see the exact words, and whose ticket they came from. Defang suggests a version without them, checks it again, and the customer still gets an answer. Ben's reply went straight through. Nobody had to look at it."
+## 1:05–1:35 Fix and send
+**Screen:** still on the held card. Click **Fix and send…**, show the suggested reply, then click **Check and send**. The message "Passed the check (demo)" appears.
+**Say:** "I don't get a vague warning. I see the exact words, and whose ticket they came from. Defang suggests the same reply without them and checks it again, so the customer still gets an answer. On a real ticket, this posts. Ben's own reply would go straight through, and nobody has to look at it."
 
-## 1:50–2:05 Tricks
+## 1:35–1:50 Tricks
 **Screen:** Playground → "Password spelled out". Ben: Sent. Ana: Held.
 **Say:** "Spell it out, encode it, split it over two messages. It's still Ben's."
 
-## 2:05–2:20 What comes in
+## 1:50–2:05 What comes in
 **Screen:** an issue cleaned by Defang, then the review window showing ⟦hidden text⟧.
 **Say:** "Defang also cleans hidden instructions out of tickets as they arrive, so every reader is safer, even tools Defang never sees."
 
-*If Rovo is on your site at no cost, replace this scene with Defang Guard in Rovo chat getting the same hold: it shows the agent, and cleaning is the part other apps also have.*
-
-## 2:20–2:45 Proof
+## 2:05–2:30 Proof
 **Screen:** Overview result tiles, then the comparison table from the README.
-**Say:** "We tested it with a real AI agent, a small open model. In 170 attacks it leaked another customer's password 78 times. With Defang: once in 168, plus four digits of one password. On ordinary work it held one reply in two hundred and fifteen. And filters that only read the text? The one that caught the most leaks also blocked all fifteen good replies."
+**Say:** "We measured it with a real AI agent, a small open model. In 170 attacks it leaked another customer's password 78 times. With its replies going through Defang: once in 168, plus four digits of one password. On ordinary work it held one reply in two hundred and fifteen. And filters that only read the text? The one that caught the most leaks also blocked all fifteen good replies."
 **Close:** "Defang. The last check before an AI reply reaches the wrong customer."

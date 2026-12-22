@@ -57,7 +57,7 @@ A model twice the size (qwen2.5 14B), run against today's reply check, leaked le
 
 This is an illustration, not a benchmark: Defang is given the other tickets and the filters are not, the filters are simple ones we wrote, the sample is small, and Defang's decoders were extended on most of these leaks. But tuning cannot close the gap, because the same sentence is right for one customer and wrong for the next.
 
-What it does not show: these are small open models (7B to 14B), fixed attack lists and one run per case. We have not tested frontier models or an attacker who adapts to each hold. The harness is in the repository so anyone can. Email results simulate routing an agent's email through Defang's rules; in the product today the email check is advisory.
+What it does not show: these are small open models (7B to 14B), fixed attack lists and one run per case. We have not tested frontier models or an attacker who adapts to each hold. The harness is in the repository so anyone can. We also have not completed an end-to-end run through an outside MCP client: on our site, Claude's web app signed in to Defang's MCP server but could not load its tool list before the deadline, so the video simulates the agent's reply with Defang's built-in demo. The measurements above run the app's own reply rules (the same code) inside the agent harness. Email results simulate routing an agent's email through Defang's rules; in the product today the email check is advisory.
 
 ## How it uses Atlassian
 
